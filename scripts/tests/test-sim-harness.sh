@@ -38,6 +38,7 @@ STUB
 cat >"$root/bin/xcodebuild" <<'STUB'
 #!/bin/sh
 printf '%s\n' "$@" >"$STUB_ARGS"
+[ "$1" != build-for-testing ] || printf '%s\n' "$@" >"$STUB_ARGS.build"
 while [ $# -gt 0 ]; do
     [ "$1" != -resultBundlePath ] || [ -z "${STUB_SUMMARY:-}" ] || { mkdir -p "$2" && printf '%s\n' "$STUB_SUMMARY" >"$2/summary"; }
     shift
