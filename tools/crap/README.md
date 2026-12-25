@@ -16,7 +16,7 @@ function passes only while it stays trivial.
 ## Usage
 
 `scripts/crap.sh` at the repository root is the one command to run. It runs the tests with coverage,
-exports lcov, builds this package (debug), and calls the executable.
+exports lcov, gets this package's executable (debug) from `scripts/crap-scorer.sh`, and calls it.
 
 ```bash
 scripts/crap.sh measure --top 30   # score everything, print the worst rows
@@ -37,9 +37,11 @@ no headless test can reach, a flat switch whose every branch is a distinct messa
 keeps the reason while the row survives and drops it with the row, so the list never carries a stale
 excuse.
 
-The script and `swift test --package-path tools/crap` both build this package in debug, so they share
-one build of swift-syntax in `tools/crap/.build`. The first build takes about two minutes; later runs
-cost a second or two.
+`scripts/crap-scorer.sh` builds the executable once per version of `Package.swift`, `Package.resolved`,
+`Sources/` and the compiler, and every worktree runs that copy from the main checkout's
+`.claude/work/crap-scorer/`. An edit to any of them costs one cold build of swift-syntax, about a
+minute. On CI it builds in `tools/crap/.build` instead, which the workflow caches and
+`swift test --package-path tools/crap` shares.
 
 The scope is fixed in the script to `Sources/WorkoutTracker` and `Sources/WorkoutCLI`, which is
 every source the SwiftPM package builds. Scope therefore equals what `swift test` instruments, and

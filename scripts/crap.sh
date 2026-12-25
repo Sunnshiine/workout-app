@@ -31,6 +31,7 @@ scripts/crap.sh [measure|gate|baseline] [options]
   -h, --help         Show this message.
 
 Before the tests it waits for free disk, as scripts/disk-floor.sh does, and exits 75 if it stays low.
+The scorer (tools/crap) comes from scripts/crap-scorer.sh, which builds it once for every worktree.
 
 Artifacts: .build/crap/coverage.lcov, .build/crap/report.json, tools/crap/baseline.tsv
 EOF
@@ -164,17 +165,11 @@ export_lcov() {
 }
 
 build_tool() {
-    rm -f "$OUT/build.log"
-    scripts/build-slot.sh --as crap.sh --log "$OUT/build.log" swift build --package-path tools/crap ||
-        {
-            [[ -e $OUT/build.log ]] || exit 75
-            cat "$OUT/build.log" >&2
-            exit 1
-        }
+    SCORER="$(scripts/crap-scorer.sh "$OUT/build.log")"
 }
 
 measure() {
-    tools/crap/.build/debug/crap measure \
+    "$SCORER" measure \
         --root "$ROOT" \
         --lcov "$LCOV" \
         --source Sources/WorkoutTracker \
@@ -197,13 +192,13 @@ case "$SUBCOMMAND" in
         ;;
     gate)
         step "measure" measure >/dev/null
-        tools/crap/.build/debug/crap gate \
+        "$SCORER" gate \
             --report "$REPORT" --baseline "$BASELINE" \
             --threshold "$THRESHOLD" --tolerance "$TOLERANCE"
         ;;
     baseline)
         step "measure" measure >/dev/null
-        tools/crap/.build/debug/crap baseline \
+        "$SCORER" baseline \
             --report "$REPORT" --write "$BASELINE" --threshold "$THRESHOLD"
         ;;
 esac
