@@ -100,9 +100,11 @@ appends one row per agent, keyed by the worktree holding its cwd, one per booted
 by device name, and one for the host. `scripts/dev-usage.sh report --since 2h` prints each one's
 CPU seconds (`cpu_s`), those seconds per second of the window (`cores`), its part of the host's
 busy CPU (`share`), and its peak memory footprint (`peak_mb`). The `rest` row is host CPU outside every
-agent and simulator. `scripts/build-slot.sh` runs its command under `scripts/dev-usage.sh record`,
-which appends one row per run, and `report --by command` gives each command's count, median and p90
-CPU seconds, and peak RSS. An in-process subagent counts toward its parent's worktree, since it
+agent and simulator. Every build that takes a slot, through `scripts/build-slot.sh`, `test-sim.sh`, or
+`verify.sh`, runs under `scripts/dev-usage.sh record`, which appends one row per run, and
+`report --by command` gives each command's count, median and p90 CPU seconds, and peak RSS. A
+`test-sim.sh` or `verify.sh` row also has the CPU its leased simulator used during the build. The test
+run after a `test-sim.sh` build takes no slot and has no row. An in-process subagent counts toward its parent's worktree, since it
 shares the parent's process.
 
 ## AI-Generated Code Gate
