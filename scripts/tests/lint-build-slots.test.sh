@@ -30,7 +30,7 @@ tree() {
     printf '%s\n' "$root"
 }
 
-echo "builds through the slot, and commands that compile nothing, pass"
+echo "builds through the slot, and light commands, pass"
 root=$(tree clean)
 cat > "$root/scripts/run.sh" <<'SH'
 #!/bin/bash
@@ -44,7 +44,8 @@ scripts/build-slot.sh swift build --build-tests
 "$repo/scripts/build-slot.sh" --as run.sh --log "$log" swift test --enable-code-coverage
 with_build_slot --log "$log" xcodebuild build-for-testing -project P -scheme S \
     -destination "platform=iOS Simulator,id=$sim"
-swift test --skip-build --filter X
+swift run --skip-build workout
+scripts/build-slot.sh swift test --skip-build --filter X
 swift build --show-bin-path
 swift package resolve
 xcodebuild test-without-building -xctestrun f.xctestrun
@@ -82,6 +83,7 @@ cat > "$root/scripts/check-each-commit.sh" <<'SH'
 run_step() {
     case $1 in
         spm-build) swift build --build-tests ;;
+        spm-test) swift test --skip-build ;;
         xcode-bft)
             xcodebuild build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker \
                 -destination 'generic/platform=iOS Simulator'
@@ -97,9 +99,9 @@ printf '#!/bin/zsh\nxcodebuild -project P -scheme S\n' > "$root/scripts/no-exten
 printf '#!/usr/bin/env bash\nswift run workout\n' > "$root/.agents/skills/verify/drive"
 check "$root"
 expect_exit "raw" 1
-expect_errors "raw" 7
+expect_errors "raw" 8
 case $out in
-    *"error: scripts/check-each-commit.sh:6: runs xcodebuild build-for-testing outside a host-wide slot; prefix it with scripts/build-slot.sh --as check-each-commit.sh"*)
+    *"error: scripts/check-each-commit.sh:7: runs xcodebuild build-for-testing outside a host-wide slot; prefix it with scripts/build-slot.sh --as check-each-commit.sh"*)
         ok "a finding names the line and the fix" ;;
     *) bad "a finding names the line and the fix: $out" ;;
 esac

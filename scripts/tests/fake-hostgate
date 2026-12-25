@@ -4,7 +4,8 @@
 # --version prints FAKE_HOSTGATE_VERSION (default 1.0.0). `run [--label L] [--wait S] -- CMD...` appends
 # "label=L wait=S nested=yes|no CMD..." to FAKE_HOSTGATE_LOG (wait - when not given), then runs CMD
 # with HOSTGATE_SLOT set, as the real one does. FAKE_HOSTGATE_GIVE_UP=1 makes a run that is not nested
-# print a give-up line and exit 75 without running CMD. FAKE_HOSTGATE_SAY=<line> prints that line on
+# print a give-up line and exit 75 without running CMD. FAKE_HOSTGATE_QUEUE=<seconds> makes such a run
+# wait that long before CMD, as for a busy slot. FAKE_HOSTGATE_SAY=<line> prints that line on
 # stderr before CMD runs, as the real one prints its wait lines. FAKE_HOSTGATE_BROKEN=<status> makes run
 # fail with that status before it starts CMD, as an install that cannot import its own code does, and
 # fails check the same way. FAKE_HOSTGATE_DIE=<signal> makes run die of that signal before it starts CMD,
@@ -48,4 +49,9 @@ if [ $nested = no ] && [ -n "${FAKE_HOSTGATE_GIVE_UP:-}" ]; then
   exit 75
 fi
 [ -z "${FAKE_HOSTGATE_SAY:-}" ] || echo "$FAKE_HOSTGATE_SAY" >&2
-HOSTGATE_SLOT=${HOSTGATE_SLOT:-1} exec "$@"
+[ $nested = no ] || exec "$@"
+[ -z "${FAKE_HOSTGATE_QUEUE:-}" ] || sleep "$FAKE_HOSTGATE_QUEUE"
+# The real one starts CMD with every fd above 2 closed, so CMD inherits no lock its caller holds. The
+# fds close on a line of their own: on the exec of CMD, macOS's sh would pass CMD its saved copies.
+exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
+HOSTGATE_SLOT=1 exec "$@"

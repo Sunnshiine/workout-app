@@ -235,11 +235,14 @@ except subprocess.TimeoutExpired:
 exit_like(rc)'
 with_timeout() { WITH_TIMEOUT_PY=$with_timeout_py python3 -c "$with_timeout_py" "$@"; }
 
+# Sets result, tests, killers, reason, and took: the check's seconds, without its wait for a slot
+# except under --sim, whose wait test-sim.sh does not report.
 run_check() {
-    local log=$1 build_only=${2:-} rc=0 test_log start=$SECONDS
-    result="" tests=0 killers="" reason=""
+    local log=$1 build_only=${2:-} rc=0 test_log steps start=$SECONDS
+    result="" tests=0 killers="" reason="" took=0
     if [ -n "$sim" ]; then
         with_timeout "$limit" "$scratch/scripts/test-sim.sh" --sim "$sim" "${selections[@]}" </dev/null >"$log.stdout" 2>"$log.stderr" || rc=$?
+        took=$((SECONDS - start))
         cat "$log.stdout" "$log.stderr" >"$log"
         if [ $rc = 124 ]; then
             result=timeout reason="timed out after ${limit}s"
@@ -263,22 +266,28 @@ run_check() {
             reason=$(cat "$log.stderr")
             return
         fi
-        # The slot wait counts against neither the build's limit nor the tests' share of it.
-        rm -f "$log.admitted"
-        (cd "$scratch" && "$script_dir/build-slot.sh" --as mutate.sh sh -c 'date +%s >"$0" && exec "$@"' "$log.admitted" \
-            env WITH_TIMEOUT_PY="$with_timeout_py" python3 -c "$with_timeout_py" "$limit" swift build --build-tests) </dev/null >"$log" 2>&1 || rc=$?
+        rm -f "$log.admitted" "$log.built"
+        steps='swift build --build-tests && touch "$0.built"'
+        # shellcheck disable=SC2016
+        [ -n "$build_only" ] || steps=$steps' && exec swift test --skip-build "$@" 2>"$0.stderr"'
+        # One slot and one limit cover the build and its tests, and the limit starts once the slot is
+        # held, so a wait for it counts against neither. hostgate closes fd 8, so the command opens the
+        # scratch lock again: scratch_claim finds a dead run's leftovers by that open file.
+        # shellcheck disable=SC2016
+        (cd "$scratch" && WITH_TIMEOUT_PY=$with_timeout_py "$script_dir/build-slot.sh" --as mutate.sh \
+            sh -c 'exec 8>>"$1" && shift && date +%s >"$0.admitted" && exec python3 -c "$WITH_TIMEOUT_PY" "$@"' \
+            "$log" "$locks/${scratch##*/}.lock" "$limit" sh -c "$steps" "$log" ${swift_filters[@]+"${swift_filters[@]}"}) \
+            </dev/null >"$log" 2>&1 || rc=$?
         if [ ! -f "$log.admitted" ]; then
             result=busy
             reason=$(tail -1 "$log")
             return
         fi
-        start=$((SECONDS - ($(date +%s) - $(cat "$log.admitted"))))
+        took=$(($(date +%s) - $(cat "$log.admitted")))
         if [ $rc = 0 ] && [ -n "$build_only" ]; then
             result=pass
             return
-        elif [ $rc = 0 ]; then
-            (cd "$scratch" && with_timeout $((limit - (SECONDS - start))) swift test --skip-build ${swift_filters[@]+"${swift_filters[@]}"}) \
-                </dev/null >>"$log" 2>"$log.stderr" || rc=$?
+        elif [ -f "$log.built" ]; then
             cat "$log.stderr" >>"$log"
         elif [ $rc != 124 ]; then
             result=nocompile
@@ -326,9 +335,9 @@ if [ $runnable -gt 0 ]; then
         echo "scratch: $scratch at ${head:0:8} + your uncommitted changes"
     fi
 
-    limit=${MUTATE_TIMEOUT:-1800} start=$SECONDS
+    limit=${MUTATE_TIMEOUT:-1800}
     run_check "$run/baseline.log"
-    limit=${MUTATE_TIMEOUT:-$((5 * (SECONDS - start) > 120 ? 5 * (SECONDS - start) : 120))}
+    limit=${MUTATE_TIMEOUT:-$((5 * took > 120 ? 5 * took : 120))}
     if [ "$result" = busy ]; then
         echo "$reason" >&2
         exit 75

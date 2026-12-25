@@ -143,6 +143,9 @@ refuse	swift run workout -- log w1d1.e0.s0 185x5@8
 refuse	swift run workout --help
 refuse	swift run --repl
 refuse	swift run --skip-build --repl
+refuse	swift test --skip-build
+refuse	swift test --skip-build --filter Foo
+refuse	swift test --filter Foo --skip-build
 refuse	swift test -Xlinker --skip-build
 refuse	swift test -Xswiftc --skip-build
 refuse	swift test --filter --skip-build
@@ -223,8 +226,6 @@ allow	swift run --help
 allow	swift build -h
 allow	swift build --show-bin-path
 allow	swift-build --version
-allow	swift test --skip-build --filter Foo
-allow	swift test --filter Foo --skip-build
 allow	swift run --skip-build workout
 allow	echo "&&" swift test
 allow	echo ';' swift test

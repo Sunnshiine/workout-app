@@ -23,7 +23,7 @@ bad() { fail=$((fail + 1)); printf '  FAIL %s\n' "$1"; }
 
 cat >"$root/bin/swift" <<'STUB'
 #!/bin/sh
-[ "$1" = test ] || { [ -z "${STUB_BUILD_LOG:-}" ] || cat "$STUB_BUILD_LOG"; exit "${STUB_BUILD_RC:-0}"; }
+[ "$1" = test ] || { [ -z "${STUB_BUILD_HOLD:-}" ] || { echo $$ >"$STUB_BUILD_HOLD"; exec "${0%/*}/spin"; }; [ -z "${STUB_BUILD_LOG:-}" ] || cat "$STUB_BUILD_LOG"; exit "${STUB_BUILD_RC:-0}"; }
 while [ $# -gt 0 ]; do [ "$1" = --xunit-output ] && xunit=$2; shift; done
 [ -z "${STUB_HOLD:-}" ] || { "${0%/*}/spin" </dev/null >/dev/null 2>&1 & echo $! >"$STUB_HOLD"; while :; do sleep 0.1; done; }
 [ -z "${STUB_TESTS:-}" ] ||
@@ -256,5 +256,41 @@ if [ "$status" = 75 ]; then
 else
     bad "a slot hostgate gives up on stops the hunt with 75: exit $status, $(cat "$root/err")"
 fi
+
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', want '$3'; stderr: $(cat "$root/err")"; fi; }
+: >"$FAKE_HOSTGATE_LOG"
+STUB_LOG=$root/swift.log STUB_RC=0 STUB_TESTS=1 PATH="$root/bin:$PATH" \
+    "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err"
+expect "a hunt takes one slot, which its build and its tests both run in" \
+    "$(sed -E 's/^label=([^ ]*) wait=[^ ]* (nested=[^ ]*) .*(\/flake-hunt\.sh|record swift [a-z]*) -.*/\1 \2 \3/' "$FAKE_HOSTGATE_LOG")" \
+    "workout-app:flake-hunt.sh nested=no /flake-hunt.sh
+workout-app:flake-hunt.sh nested=yes record swift build
+workout-app:flake-hunt.sh nested=yes record swift test"
+
+# Starts a hunt that stops at the first of its stages to wait, TERMs it once "$@" holds, and prints
+# what is left of it.
+term_when() {
+    STUB_LOG=$root/swift.log STUB_RC=0 PATH="$root/bin:$PATH" \
+        "$repo/scripts/flake-hunt.sh" --load 2 --repetitions 1 >"$root/out" 2>"$root/err" &
+    hunt=$!
+    for _ in $(seq 1 100); do "$@" && break; sleep 0.1; done
+    loops_before=$(loops)
+    kill -TERM "$hunt"; wait "$hunt" 2>/dev/null
+    status=$?
+    sleep 0.3
+}
+queued() { [ -s "$FAKE_HOSTGATE_LOG" ]; }
+: >"$FAKE_HOSTGATE_LOG"
+export FAKE_HOSTGATE_QUEUE=5
+term_when queued
+unset FAKE_HOSTGATE_QUEUE
+expect "a queued hunt runs no busy loop, and a SIGTERM ends it before it builds" \
+    "$status $loops_before $(loops) $(pgrep -f "$repo/scripts/flake-hunt.sh" | wc -l | tr -d ' ') $(wc -l <"$FAKE_HOSTGATE_LOG" | tr -d ' ')" "143 0 0 0 1"
+
+export STUB_BUILD_HOLD=$root/building
+building() { [ -s "$STUB_BUILD_HOLD" ]; }
+term_when building
+unset STUB_BUILD_HOLD
+expect "a SIGTERM during the build ends the build" "$status $(settled "$(cat "$root/building")")" "143 0"
 printf '\npassed %s, failed %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

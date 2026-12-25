@@ -102,6 +102,31 @@ expect "a SIGKILL to mutate.sh's process group kills the test it started, in its
     lsof -t "$locks/1.lock" 2>/dev/null | wc -l | tr -d ' ')" "the hung test is gone
 0"
 
+rm -f "$root/hang.pid"
+(cd "$repo" && exec scripts/mutate.sh --filter GateTests Sources/Gate/Gate.swift '5s/10/HANG/') >/dev/null 2>&1 &
+killed_run=$!
+wait_for "$root/hang.pid"
+kill -KILL "$killed_run"
+wait "$killed_run" 2>/dev/null
+hung=$(cat "$root/hang.pid")
+alive_before=$(kill -0 "$hung" 2>/dev/null && echo running)
+SCRATCH_SLOTS=1 mutate --filter GateTests Sources/Gate/Gate.swift '2s/>= 3/> 3/'
+expect "after a SIGKILL to mutate.sh alone, the next run ends the test it left in the scratch tree" \
+    "$alive_before $status $(if kill -0 "$hung" 2>/dev/null; then echo "still runs"; else echo gone; fi)" "running 0 gone"
+
+: >"$FAKE_HOSTGATE_LOG"
+mutate --filter GateTests Sources/Gate/Gate.swift '2s/>= 3/> 3/'
+expect "the baseline, a mutant and the recheck take one slot each, which the build and its tests share" \
+    "$(sed -E 's/^label=([^ ]*) wait=[^ ]* (nested=[^ ]*) .*/\1 \2/' "$FAKE_HOSTGATE_LOG" | sort | uniq -c | sed 's/^ *//')" \
+    "3 workout-app:mutate.sh nested=no"
+
+sed -i '' 's/took > 120 ? 5 \* took : 120/took > 1 ? 5 * took : 1/' "$repo/scripts/mutate.sh"
+FAKE_HOSTGATE_QUEUE=4 mutate --filter GateTests Sources/Gate/Gate.swift '5s/10/HANG/'
+waited_limit=$(sed -n 's/.*timed out after \([0-9]*\)s$/\1/p' <<<"$out")
+expect "the baseline's wait for a slot does not stretch the limit on each mutant" \
+    "$status $([ "${waited_limit:-99}" -lt 20 ] && echo short || echo "limit ${waited_limit:-none}")" "0 short"
+cp "$script_dir/../mutate.sh" "$repo/scripts/"
+
 MUTATE_TIMEOUT=2 mutate --filter GateTests Sources/Gate/Gate.swift '5s/10/HANG/'
 expect "a mutant that runs past MUTATE_TIMEOUT is killed with its whole session, test process group included" "$status
 $(tail -2 <<<"$out")
