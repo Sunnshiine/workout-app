@@ -84,6 +84,7 @@ case "$tool $1 $2" in
       while [ ! -f "{dir}/release" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
     fi
     [ -z "${STUB_BUILD_FAIL:-}" ] || { echo "error: stub compile error"; echo "** BUILD FAILED **"; exit 65; }
+    [ -z "${STUB_BUILD_NO_APP:-}" ] || exit 0
     app=$derived/Build/Products/Debug-iphonesimulator/WorkoutTracker.app
     mkdir -p "$app"
     cat "$(dirname "$project")/App/Main.swift" > "$app/WorkoutTracker.debug.dylib" ;;

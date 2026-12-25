@@ -8,6 +8,9 @@ trap 'rm -rf "$root"' EXIT
 # git reports physical paths, and on macOS mktemp hands back /var, a symlink to
 # /private/var. Resolve once so assertions can compare paths exactly.
 root=$(cd "$root" && pwd -P)
+# --apply deletes DerivedData under HOME, so no test may see the real one.
+export HOME="$root/home"
+mkdir -p "$HOME"
 pass=0
 fail=0
 

@@ -183,8 +183,8 @@ more) starts no CI run. Every PR starts a Receipts run, and when no other workfl
 - Land with `scripts/ci-wait.sh N` and the merge command it prints. Leave out `--delete-branch`.
   GitHub deletes the remote branch itself, and the flag switches whichever worktree holds the
   branch onto `main`. `scripts/prune-merged-worktrees.sh` lists worktrees whose PR has merged or
-  closed, and clean lane worktrees idle past `--lane-idle-days`, and removes them only under
-  `--apply`.
+  closed, clean lane worktrees idle past `--lane-idle-days`, DerivedData whose checkout is gone, and
+  under `--legacy-sims` the pre-Simlock simulators, and removes them only under `--apply`.
 - CI's lint job and `scripts/ci-wait.sh` run `scripts/landing-reverts-main.py`, which fails a PR
   whose landing would undo one of the last 40 commits on its base, as #1012's merge did. For a
   deliberate revert, put `Reverts #N` on its own line in the PR body, or `Reverts <sha>` for a

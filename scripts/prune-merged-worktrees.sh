@@ -1,32 +1,35 @@
 #!/usr/bin/env bash
 # Remove git worktrees whose pull request has merged or closed, together with
-# their local branches, and idle lanes through scripts/lane.sh. Dry run by
-# default; --apply is the only thing that deletes.
+# their local branches, idle lanes through scripts/lane.sh, DerivedData whose
+# checkout is gone, and under --legacy-sims the pre-Simlock simulators. Dry run
+# by default; --apply is the only thing that deletes.
 #
 # The repo squash-merges, so `git branch --merged` never matches a landed
 # branch. Every branch is resolved through its PR state instead, in one batched
 # `gh` call per run.
 #
-# Usage: prune-merged-worktrees.sh [--apply] [--repo <path>] [--no-size] [--lane-idle-days N]
+# Usage: prune-merged-worktrees.sh [--apply] [--repo <path>] [--no-size] [--lane-idle-days N] [--legacy-sims]
 set -uo pipefail
 
 apply=no
 repo=""
 want_size=yes
 lane_idle_days=3
+legacy_sims=no
 
 usage() {
     cat <<'USAGE'
-prune-merged-worktrees.sh [--apply] [--repo <path>] [--no-size] [--lane-idle-days N]
+prune-merged-worktrees.sh [--apply] [--repo <path>] [--no-size] [--lane-idle-days N] [--legacy-sims]
 
 Lists every git worktree whose PR has merged or closed and which holds no work
-that removal would lose, and every idle lane. Prints the plan and exits without
-changing anything.
+that removal would lose, every idle lane, and the DerivedData of checkouts that
+are gone. Prints the plan and exits without changing anything.
 
-  --apply               remove the listed worktrees and delete their local branches
+  --apply               remove everything listed, and the worktrees' local branches
   --repo <path>         operate on this repository (default: the repo containing $PWD)
   --no-size             skip the du pass, which dominates the runtime on large trees
   --lane-idle-days N    days without activity before a lane is removed (default 3)
+  --legacy-sims         also list the simulators workout-app made before Simlock
 
 Size is logical size per worktree, so content shared between worktrees by a
 hardlink or an APFS clone is counted once in each.
@@ -48,6 +51,18 @@ HEAD is kept. Idle counts days, not whether the work is finished, so a program
 paused past N days loses its clean lanes; lane.sh up <name> <commit> makes one
 again, and what down saved stays in the lane's evidence dir.
 
+A WorkoutTracker-* DerivedData folder is removed when the checkout its info.plist
+names is gone, or is a worktree this run removes. A gone checkout counts only
+inside the primary checkout or beside a worktree git lists, and only while the
+directory that held it exists, so an unmounted volume removes nothing. A folder
+without a readable info.plist is kept. --apply checks again after the worktrees
+go, so a SKIPPED worktree keeps its build.
+
+--legacy-sims lists workout-lane-* and workout-template-v* simulators, and
+sheet-tab-lane while WorkoutTracker is the only app on it. One is removed when it
+is Shutdown and was last used 30 or more days ago. Its size is what simctl
+reports. Clones share blocks, so deleting them can free less.
+
 An unresolvable fact keeps the worktree. Nothing unknown is ever removed.
 
 A stash is invisible to the cleanliness check. It survives removal, because
@@ -60,6 +75,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --apply) apply=yes ;;
         --no-size) want_size=no ;;
+        --legacy-sims) legacy_sims=yes ;;
         --lane-idle-days) shift; lane_idle_days="${1:-}"
             case "$lane_idle_days" in ''|*[!0-9]*) echo "--lane-idle-days needs a whole number of days" >&2; exit 2 ;; esac ;;
         --repo) shift; repo="${1:-}"; [ -z "$repo" ] && { echo "--repo needs a path" >&2; exit 2; } ;;
@@ -82,6 +98,8 @@ caller_tree=$(git rev-parse --show-toplevel 2>/dev/null)
 script_tree=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null)
 # shellcheck source=scripts/prune-worktree-facts.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/prune-worktree-facts.sh" || exit 2
+# shellcheck source=scripts/prune-orphans.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/prune-orphans.sh" || exit 2
 
 if [ -z "$repo" ]; then
     repo=$(git rev-parse --show-toplevel 2>/dev/null)
@@ -293,6 +311,8 @@ awk -F '\t' -v OFS='\t' '
     { print }
 ' "$rows" "$rows" >"$nested" && mv "$nested" "$rows"
 
+scan_orphans
+
 align() { awk -F '\t' '{ for (i=1;i<=NF;i++) { c[NR,i]=$i; if (length($i)>w[i]) w[i]=length($i) } n=NF>n?NF:n }
     END { for (r=1;r<=NR;r++) { line=""; for (i=1;i<=n;i++) { v=c[r,i]; line=line sprintf("%-*s  ", w[i], v) } sub(/ +$/,"",line); print line } }'; }
 
@@ -301,10 +321,12 @@ n_remove=$(awk -F '\t' '$1=="remove"' "$rows" | wc -l | tr -d ' ')
 n_keep=$(( total - n_remove ))
 
 echo "repo:      $repo"
-if [ "$apply" = yes ]; then echo "mode:      APPLY (removes worktrees and deletes their local branches)"
+if [ "$apply" = yes ]; then echo "mode:      APPLY (removes everything listed, and the worktrees' local branches)"
 else echo "mode:      dry run (nothing is changed; pass --apply to remove)"; fi
 echo "pr lookup: $pr_lookup_note"
 echo "worktrees: $total examined, $n_remove to remove, $n_keep kept"
+echo "derived:   $(wc -l <"$derived" | tr -d ' ') WorkoutTracker folders examined, $n_derived to remove ($(size_of "$(sum_kb "$derived" 2)"))"
+[ "$legacy_sims" = no ] || echo "sims:      $(wc -l <"$sims" | tr -d ' ') pre-Simlock simulators, $n_sims to remove (simctl reports $(human "$(sum_kb "$sims" 4)"))"
 echo
 
 echo "CANDIDATES"
@@ -317,6 +339,7 @@ else
 fi
 echo
 
+print_orphans
 echo "KEPT"
 { printf 'BRANCH\tREASON\tWORKTREE\n'
   awk -F '\t' '$1=="keep" { printf "%s\t%s\t%s\n", $2,$9,$10 }' "$rows"
@@ -324,7 +347,7 @@ echo "KEPT"
 echo
 
 if [ "$apply" != yes ]; then
-    echo "Dry run. Re-run with --apply to remove the $n_remove candidate(s) above."
+    echo "Dry run. Re-run with --apply to remove the $n_remove worktree(s), $n_derived DerivedData folder(s) and $n_sims simulator(s) above."
     exit 0
 fi
 
@@ -378,6 +401,8 @@ while IFS=$'\t' read -r row_state wt branch scanned_head pr_oid; do
         fail=1
     fi
 done < <(awk -F '\t' '$1=="remove" { printf "%s\t%s\t%s\t%s\t%s\n", $4, $10, $2, $11, $12 }' "$rows")
+
+remove_orphans
 
 echo
 echo "git worktree list now:"

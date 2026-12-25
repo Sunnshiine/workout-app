@@ -27,6 +27,10 @@ scripts/crap.sh gate --xcodebuild "$RUNNER_TEMP/swift-tests"   # CI: xcodebuild 
 scripts/crap.sh --help
 ```
 
+Without `--xcodebuild` the tests build in `.build/coverage`, so the gate and a plain `swift test` keep
+separate builds and neither recompiles the other's. The first run in a worktree compiles everything
+once, and the build takes about 500 MB.
+
 Artifacts land in `.build/crap/`: `coverage.lcov`, `report.json`, and the test log (`test.log`).
 When a test fails, the script prints `scripts/test-log-summary.sh`'s reading of that log instead of
 scoring: each issue with its file, line, and expectation, the failing tests, any crash or fatal

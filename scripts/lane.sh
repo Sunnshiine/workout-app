@@ -21,6 +21,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$here/sim-lock.sh"
 # shellcheck source=scripts/build-dirs.sh
 . "$here/build-dirs.sh"
+# shellcheck source=scripts/derived-data.sh
+. "$here/derived-data.sh"
 common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir) || die 2 "$here is not in a git checkout"
 primary=$(dirname "$common")
 case $primary in *"'"* | *$'\n'*) die 2 "the checkout path holds a quote or a newline, which the printed env cannot carry: $primary" ;; esac
@@ -276,12 +278,7 @@ save_lane() {
 }
 
 derived_data_of() {
-  python3 -c 'import glob, os, plistlib, sys
-for d in sorted(glob.glob(os.path.join(sys.argv[1], "WorkoutTracker-*"))):
-    try:
-        with open(os.path.join(d, "info.plist"), "rb") as f: path = plistlib.load(f).get("WorkspacePath")
-    except Exception: continue
-    if path == sys.argv[2]: print(d)' ~/Library/Developer/Xcode/DerivedData "$1"
+  derived_data_workspaces | workspace=$1 awk -F '\t' '$2 == ENVIRON["workspace"] { print $1 }'
 }
 
 lane_down() {

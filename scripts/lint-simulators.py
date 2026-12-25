@@ -27,6 +27,8 @@ EXCEPTIONS = {
     "scripts/tests/": (ALL, "fakes and fixtures that feed these strings to the scripts under test"),
     ".agents/skills/verify/tests/": (ALL, "fakes and fixtures that feed these strings to verify.sh"),
     "scripts/lint-simulators.py": (ALL, "this lint's own patterns"),
+    "scripts/legacy-sims.sh": ({"lifecycle"}, "deletes the pre-Simlock simulators, which no lease reaches, and "
+                                              "only under prune-merged-worktrees.sh --legacy-sims --apply"),
     "scripts/test-sim.sh": ({"tests"}, "runs xcodebuild test-without-building on the simulator claim_sim leased"),
     "scripts/crap.sh": ({"tests"}, "runs xcodebuild test on the platform=macOS destination, which is no simulator"),
     "scripts/flake-guard.sh": ({"tests"}, "runs xcodebuild test-without-building on the platform=macOS destination"),
