@@ -57,11 +57,14 @@ swiftc=$(xcrun --find swiftc 2>/dev/null) && [ -x "$swiftc" ] || in_place "xcrun
 compiler=$(cd "$(dirname "$swiftc")" && pwd -P)/$(basename "$swiftc")
 toolchain=$(stat -L -f '%z %m %i' "$compiler")
 
-# Prints the cached binary's path for the package $1: file names count, as well as bytes.
+# Prints the cached binary's path for the package $1: file names count, as well as bytes. set -e does not
+# reach into $(binary_for ...), so each hash returns its failure: a key without one would match any source.
 binary_for() {
-  local files
-  files=$(cd "$1" && find Package.swift Package.resolved Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r)
-  echo "$cache/crap-$(md5 -q -s "$files $compiler $toolchain")"
+  local files key
+  files=$(cd "$1" && find Package.swift Package.resolved Sources -type f -print0 | LC_ALL=C sort -z | xargs -0 md5 -r) \
+    || return 1
+  key=$(md5 -q -s "$files $compiler $toolchain") || return 1
+  echo "$cache/crap-$key"
 }
 hit() { [ -x "$1" ] && codesign -v "$1" 2>/dev/null; }
 

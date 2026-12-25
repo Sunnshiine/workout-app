@@ -94,6 +94,15 @@ printf 'newer\n' >>"$root/swiftc"
 run
 expect "another compiler misses" "$status $(builds)" "0 $((want + 2))"
 
+echo "a source it cannot hash gets no binary"
+reset
+mkdir "$root/no-md5"
+printf '#!/bin/sh\nexit 127\n' >"$root/no-md5/md5"
+chmod +x "$root/no-md5/md5"
+PATH="$root/no-md5:$PATH" run
+expect "a failed md5 exits nonzero, printing no path and building nothing" \
+    "$((status != 0)) $(cat "$root/out")|$(builds) $(binaries)" "1 |0 0"
+
 echo "an edit during the build cannot put the new source's binary at the old source's key"
 reset
 FAKE_SWIFT_EDIT=$repo/tools/crap/Sources/crap/main.swift run
