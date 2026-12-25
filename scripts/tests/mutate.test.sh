@@ -228,6 +228,13 @@ killed       App/Auth.swift:2  sed      2s/return false/return true/  AuthTests.
 1 mutant: 1 killed; 1 not run (host busy)
 $udid is held by a test-sim.sh run (pid 1); wait for it to finish, or use another simulator"
 
+rm -f "$STUB_SIM_SEEN"
+STUB_SIM_HUNG_AT=2 mutate --sim $udid App/Auth.swift '2s/return false/return true/'
+expect "a mutant whose simulator run test-sim.sh stops as hung is killed as a timeout, not as a crash" "$status
+$(tail -2 <<<"$out")" "0
+killed       App/Auth.swift:2  sed      2s/return false/return true/  a test hung (WORKOUT_TEST_STALL_SECONDS)
+1 mutant: 1 killed"
+
 rm -f "$STUB_CALLS"
 WORKOUT_DISK_FLOOR=99999999 WORKOUT_ADMIT_WAIT=0 mutate --filter GateTests Sources/Gate/Gate.swift '2s/>= 3/> 3/'
 expect "free disk under WORKOUT_DISK_FLOOR on the scratch tree's volume stops the baseline with 75 before any build" "$status $(cat "$STUB_CALLS" 2>/dev/null)

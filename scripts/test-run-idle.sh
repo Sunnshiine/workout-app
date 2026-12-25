@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# Sourced by test-sim.sh: the watcher that stops the test run once it sits idle after
-# its last test. Reads $log, $xctest_ends, $swift_testing_ends and $idle_mark from test-sim.sh, and
-# signals through same-process.sh.
+# Sourced by test-sim.sh: the watcher that stops the test run once no test makes progress, or once it
+# sits idle after its last test. Reads $repo, $log, $xctest_ends, $swift_testing_ends, $stall_mark and
+# $idle_mark from test-sim.sh, and signals through same-process.sh.
 
 # True once every selected bundle printed its end line: XCTest's top suite for each, and Swift Testing's
 # run for each that has Swift Testing tests.
@@ -28,6 +28,20 @@ tree_cpu() {
       for (k in tree) print k, cpu[k] }' | sort -n | awk '{ total += $2; pids = pids " " $1 } END { printf "%.2f%s\n", total, pids }'
 }
 
+# stop_marked MARK PID STAMP: creates MARK, sends SIGTERM, then SIGKILL 5 s later, and ends the watcher.
+stop_marked() {
+  same_process "$2" "$3" || exit 0
+  : >"$1"
+  signal_same TERM "$2" "$3"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do same_process "$2" "$3" || exit 0; sleep 0.5; done
+  signal_same KILL "$2" "$3"
+  exit 0
+}
+
+# Until every end line is in the log, WORKOUT_TEST_STALL_SECONDS of polls with no new test event stop the
+# run. Only test events count, since a hung app can spin or keep logging. The window adds up polls rather
+# than reading a clock, so a host that sleeps mid-run does not use it up.
+#
 # xcodebuild has sat for half an hour after its last test, waiting on nothing. Once every end line is in
 # the log, a window of WORKOUT_TEST_IDLE_SECONDS with no output and under 1% of a CPU stops it. Before
 # then its tree says nothing: the test runner and the app are launchd_sim's children, not xcodebuild's.
@@ -39,12 +53,18 @@ tree_cpu() {
 # watcher whose script was killed keeps bounding xcodebuild ($1, started at $2), and exits once that
 # process is gone; it signals a pid only while the pid still names that process, its own poll's sleep
 # included.
-watch_idle() {
-  local pid=$1 born=$2 size='' since='' cpu now_size now_cpu nap='' nap_stamp
+watch_run() {
+  local pid=$1 born=$2 events=0 seen quiet=0 size='' since='' cpu now_size now_cpu nap='' nap_stamp
   exec 6>&- 7>&- 8>&- 9>&- >/dev/null 2>&1
   trap '[ -z "$nap" ] || signal_same TERM "$nap" "$nap_stamp"; exit 0' TERM
   while sleep "$WORKOUT_TEST_IDLE_POLL_SECONDS" & nap=$! nap_stamp=$(proc_stamp $!); wait "$nap"; nap=''; same_process "$pid" "$born"; do
-    tests_ended || continue
+    if ! tests_ended; then
+      seen=$(awk -v mode=events -f "$repo/scripts/test-log.awk" "$log")
+      quiet=$((quiet + WORKOUT_TEST_IDLE_POLL_SECONDS))
+      [ "$seen" = "$events" ] || events=$seen quiet=0
+      [ "$quiet" -lt "$WORKOUT_TEST_STALL_SECONDS" ] || stop_marked "$stall_mark" "$pid" "$born"
+      continue
+    fi
     now_size=$(wc -c <"$log")
     now_cpu=$(tree_cpu "$pid") || { since=''; continue; }
     if [ -z "$since" ] || [ "$now_size" != "$size" ]; then
@@ -54,12 +74,7 @@ watch_idle() {
     [ $((SECONDS - since)) -ge "$WORKOUT_TEST_IDLE_SECONDS" ] || continue
     if [ "${now_cpu#* }" = "${cpu#* }" ] &&
       awk -v start="${cpu%% *}" -v end="${now_cpu%% *}" -v window="$WORKOUT_TEST_IDLE_SECONDS" 'BEGIN { exit !(end >= start && end - start < window / 100) }'; then
-      same_process "$pid" "$born" || exit 0
-      : >"$idle_mark"
-      signal_same TERM "$pid" "$born"
-      for _ in 1 2 3 4 5 6 7 8 9 10; do same_process "$pid" "$born" || exit 0; sleep 0.5; done
-      signal_same KILL "$pid" "$born"
-      exit 0
+      stop_marked "$idle_mark" "$pid" "$born"
     fi
     since=$SECONDS cpu=$now_cpu
   done

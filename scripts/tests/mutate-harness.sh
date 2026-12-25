@@ -113,6 +113,10 @@ fi
 mkdir -p "$dir/.build/test-sim"
 log=$dir/.build/test-sim/test.log
 echo "log: $log"
+if [ "$(wc -l <"$STUB_SIM_SEEN")" -eq "${STUB_SIM_HUNG_AT:-0}" ]; then
+    printf '◇ Test pressHangs() started.\n' >"$log"
+    exit 79
+fi
 if grep -q 'return false' "$dir/App/Auth.swift"; then
     printf "Test Case '-[WorkoutTrackerTests.AuthTests testDeniesByDefault]' passed (0.001 seconds).\n\t Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds\n" >"$log"
     echo "	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds"

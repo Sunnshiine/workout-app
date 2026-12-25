@@ -143,6 +143,34 @@ check failures "a crash outside any test names the process" \
 error: Process 'helper' exited with unexpected signal code 11" \
 "(test process crashed)"
 
+zwsp=$'\xe2\x80\x8b'
+in_flight="◇ Test run started.
+◇ Test finishes() started.
+◇ Test hangs() started.
+◇ Test repeats() started.
+◇ Test repeats() started (repetition 2).
+◇ Test \"Load Basis line names its Set Log\" started.
+◇ Test grows(n:) started.
+${zwsp}◇ Test case passing 1 argument n → 1 to grows(n:) started.
+${zwsp}◇ Test case passing 1 argument line → \"Pause
+full lockout\" to grows(n:) started.
+${zwsp}✔ Test grows(n:) with 2 test cases passed after 0.001 seconds.
+✘ Test finishes() recorded an issue at A.swift:1:1: Expectation failed: done failed after start
+✘ Test finishes() failed after 0.001 seconds with 1 issue.
+➜ Test off() skipped: \"off\"
+[Sync] Done, outcome: clear
+Test Case '-[M.C testA]' started.
+Test Case '-[M.C testA]' passed (0.001 seconds).
+Test Case '-[M.C testB]' started."
+check unfinished "unfinished names each test in flight as the log does, a repeated and a display-named one included" "$in_flight" \
+"\"Load Basis line names its Set Log\"
+-[M.C testB]
+hangs()
+repeats()"
+check events "events counts each test start, case start, finish and skip, and no other line" "$in_flight" 14
+check unfinished "a passing log has no unfinished test" "$passing" ""
+check events "a log with no test counts 0 events" "Testing started" 0
+
 check first-error "first-error skips SwiftPM's SwiftCompile line for the compiler's own, without the root" \
 "[3/9] Compiling WorkoutTracker A.swift
 error: SwiftCompile normal arm64 /slot/Sources/A.swift failed with a nonzero exit code
@@ -168,7 +196,7 @@ check first-error "first-error falls back to the last line" \
 "one
 ** TEST BUILD FAILED **" \
 "** TEST BUILD FAILED **"
-check nonsense "an unknown mode is a usage error" "" "usage: awk -v mode=failures|count|first-error [-v root=DIR/] -f test-log.awk LOG"
+check nonsense "an unknown mode is a usage error" "" "usage: awk -v mode=failures|unfinished|events|count|first-error [-v root=DIR/] -f test-log.awk LOG"
 
 printf '\npassed %s, failed %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

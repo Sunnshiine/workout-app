@@ -5,14 +5,16 @@
 #                qualified. A test process that died on a signal, or left a test started and never
 #                finished, adds "X (crashed)" when X was its one running test and "(test process
 #                crashed)" otherwise.
+#   unfinished   every test that started and never finished, one per line, sorted, named as logged
+#   events       how many lines report a test or a test case starting, or a test finishing or skipped
 #   count        the tests that ran: Swift Testing's run line plus XCTest's Executed line
 #   first-error  the compiler's first file:line: error (a parse error rewritten to that form), else
 #                the first recorded issue, else the first error: line, else the last line.
 #                -v root=DIR/ strips DIR/ from it.
 
 BEGIN {
-  if (mode != "failures" && mode != "count" && mode != "first-error") {
-    print "usage: awk -v mode=failures|count|first-error [-v root=DIR/] -f test-log.awk LOG" > "/dev/stderr"
+  if (mode != "failures" && mode != "unfinished" && mode != "events" && mode != "count" && mode != "first-error") {
+    print "usage: awk -v mode=failures|unfinished|events|count|first-error [-v root=DIR/] -f test-log.awk LOG" > "/dev/stderr"
     usage = 1
     exit 2
   }
@@ -55,11 +57,14 @@ mode == "count" { next }
 block && /^\t/ { name = $0; sub(/^\t+/, "", name); failed[norm(name)] = 1; next }
 { block = 0 }
 
-/^[^ ]+ Test .* started\.$/ && !/^[^ ]+ Test (run|case passing .*) started/ {
+/^[^ ]+ Test case passing / || /^[^ ]+ Test .* skipped/ { events++ }
+
+/^[^ ]+ Test .* started( \(repetition [0-9]+\))?\.$/ && !/^[^ ]+ Test (run|case passing .*) started/ {
+  events++
   name = $0
   sub(/^[^ ]+ Test /, "", name)
-  sub(/ started\.$/, "", name)
-  running[norm(name)] = 1
+  sub(/ started( \(repetition [0-9]+\))?\.$/, "", name)
+  running[norm(name)] = name
   swiftTesting[norm(name)] = 1
   next
 }
@@ -68,6 +73,7 @@ block && /^\t/ { name = $0; sub(/^\t+/, "", name); failed[norm(name)] = 1; next 
 /^[^ ]+ Test run with [0-9]+ tests? .* passed after / { for (name in swiftTesting) delete running[name] }
 
 /^[^ ]+ Test .* (passed|failed) after / && !/^[^ ]+ Test run with / && !/ recorded (an|a known) issue/ {
+  events++
   name = $0
   sub(/^[^ ]+ Test /, "", name)
   sub(/ (with [0-9]+ test cases? )?(passed|failed) after .*/, "", name)
@@ -77,10 +83,11 @@ block && /^\t/ { name = $0; sub(/^\t+/, "", name); failed[norm(name)] = 1; next 
 }
 
 /Test Case '-\[.+\]' (started|passed|failed|skipped)/ {
+  events++
   name = $0
   sub(/.*Test Case '/, "", name)
   sub(/' (started|passed|failed|skipped).*/, "", name)
-  if ($0 ~ /' started/) running[norm(name)] = 1
+  if ($0 ~ /' started/) running[norm(name)] = name
   else delete running[norm(name)]
   if ($0 ~ /' failed /) failed[norm(name)] = 1
 }
@@ -92,6 +99,8 @@ END {
     print unrooted(found)
     exit
   }
+  if (mode == "events") { print events + 0; exit }
+  if (mode == "unfinished") { for (name in running) print running[name] | "LC_ALL=C sort"; exit }
   if (mode == "count") { print run + executed; exit }
   unfinished = 0
   for (name in running) { unfinished++; crashed = name }

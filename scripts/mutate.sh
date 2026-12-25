@@ -245,6 +245,10 @@ run_check() {
             result=timeout reason="timed out after ${limit}s"
             return
         fi
+        if [ $rc = 79 ]; then
+            result=timeout reason="a test hung (WORKOUT_TEST_STALL_SECONDS)"
+            return
+        fi
         if [ $rc = 75 ]; then
             result=busy
             reason=$(cat "$log.stderr")
