@@ -82,6 +82,8 @@ not run      Sources/A.swift:1  clamp   max(a, 1) -> a
 expect "it runs the full suite on Sources only, capped at 20" "$(cat "$repo/args")" "--max 20 --diff HEAD^1 Sources"
 expect "the mutate.sh output goes to stderr" "$(sed -n 2p "$tmp/stderr")" "mutants: 3 on 1 changed line in 1 file since abc"
 
+MUTATE_ADVISORY_BUDGET=780 run "1 mutant: 1 killed" 0
+expect "MUTATE_ADVISORY_BUDGET reaches mutate.sh as --budget" "$(cat "$repo/args")" "--max 20 --budget 780 --diff HEAD^1 Sources"
 run "1 mutant: 1 killed" 0
 expect "every mutant killed says so" "$status|$out" "0|Every mutant of the changed Sources lines was killed (1 mutant: 1 killed)."
 
@@ -171,6 +173,20 @@ flaky        Sources/A.swift:1  bool    true -> false  aTest
 \`\`\`
 
 At 01234567."
+out_of_time='killed       Sources/A.swift:1  const   1 -> 2  aTest
+not run      Sources/A.swift:1  bool    true -> false  time budget
+1 mutant: 1 killed; 1 not run (time budget)'
+comment '[]' "$out_of_time" 1
+expect "mutants the time budget left out post a comment that lists them, with no survivor and no earlier comment" \
+    "$status|$(cat "$GH_LOG")" "0|POST repos/o/r/issues/7/comments
+<!-- mutate-advisory -->
+$partial
+
+\`\`\`text
+$(tail -2 <<<"$out_of_time")
+\`\`\`
+
+At 01234567."
 for code in 2 75; do
     updated "exit $code updates the earlier comment to say no mutant ran" "the untouched snapshot must pass before mutating" $code \
         "mutate.sh exited $code with no verdict, so no mutant ran. The job log names the cause, such as a red baseline (2) or busy scratch trees (75).
@@ -197,6 +213,12 @@ for title in "fix(sync): a" "fix: a" "fix!: a" "fix(sync)!: a" "feat(sync): a" "
     done < <(grep -o "title, '[^']*'" <<<"$guard" | sed "s/title, '//; s/'$//")
 done
 expect "the CI job runs on fix titles, breaking ones included, and on no other type" "$titles" "fix(sync): a,fix: a,fix!: a,fix(sync)!: a,"
+
+job=$(awk '/^  mutants:/ { job = 1; next } job && /^  [a-z]/ { exit } job' "$script_dir/../../.github/workflows/ci.yml")
+step_limit=$(sed -n 's/^        timeout-minutes: //p' <<<"$job")
+budget=$(sed -n 's/^ *MUTATE_ADVISORY_BUDGET: //p' <<<"$job")
+expect "the CI job's time budget ends at least 120 s before its step limit" \
+    "$([ "${budget:-0}" -gt 0 ] && [ $((budget + 120)) -le $((step_limit * 60)) ] && echo yes)" "yes"
 
 (cd "$repo" && scripts/mutate-advisory.sh >/dev/null 2>&1)
 expect "no BASE is a usage error" "$?" "2"
