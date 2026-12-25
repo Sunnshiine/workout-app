@@ -132,6 +132,7 @@ drop_cache_scratch() {
 
 try_lock() { python3 -c 'import fcntl, sys; fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX | fcntl.LOCK_NB)' "$1" 2>/dev/null; }
 
+# A checkout from before the build slot still builds in <sha>.build.
 sweep_cache_scratch() {
   local root=$1 locked_sha=$2 dir sha
   for dir in "$root"/*.build "$root"/*.tmp; do
@@ -144,24 +145,47 @@ sweep_cache_scratch() {
   git -C "$repo" worktree prune
 }
 
-scratch_checkout() {
-  if [ ! -f "$1/src/.git" ] || [ "$(git -C "$1/src" rev-parse HEAD 2>/dev/null)" != "$2" ]; then
-    drop_cache_scratch "$1"
-    git -C "$repo" -c core.fsmonitor=false worktree add --force --force --quiet --detach "$1/src" "$2" >&2
+# Puts the build slot's checkout at a commit, with nothing left of the last one. A slot that git cannot move,
+# as when a kill left its index.lock, is made again from nothing, DerivedData included.
+slot_checkout() {
+  local slot=$1 sha=$2 src=$1/src
+  if ! { [ -f "$src/.git" ] && git -C "$src" -c core.fsmonitor=false checkout --quiet --force --detach "$sha" \
+    && git -C "$src" -c core.fsmonitor=false clean -ffdxq; } 2>/dev/null; then
+    drop_cache_scratch "$slot"
+    git -C "$repo" -c core.fsmonitor=false worktree add --force --force --quiet --detach "$src" "$sha" >&2
   fi
-  "$repo/scripts/bootstrap-xcode-worktree.sh" "$1/src"
+  "$repo/scripts/bootstrap-xcode-worktree.sh" "$src"
 }
 
-# Only the build (hostgate run, or xcodebuild without hostgate) keeps fd 4, so a killed install's build holds
-# the cache lock until it exits. A process git
-# leaves behind, such as a core.fsmonitor daemon, would hold it for good. The subshell matters: bash 3.2 lets
-# children inherit the copy of fd 4 it saves around a function's own 4>&-.
-without_cache_lock() { (exec 4>&- && "$@"); }
+# The bundles the last commit's build left would vouch for this one if its build made none, so they go first.
+drop_slot_bundles() {
+  local products=$1/dd/Build/Products/Debug-iphonesimulator
+  rm -rf "$products"/*.app "$products"/*.appex "$products"/*.bundle
+}
+
+# Only the build (hostgate run, or xcodebuild without hostgate) keeps fds 4 and 5, so a killed install's build
+# holds the cache locks until it exits. A process git leaves behind, such as a core.fsmonitor daemon, would
+# hold them for good. The subshell matters: bash 3.2 lets children inherit the copy of an fd it saves around
+# a function's own 4>&-.
+without_cache_locks() { (exec 4>&- 5>&- && "$@"); }
+
+# Takes the lock on fd $1, saying $2 once if it has to wait.
+wait_for_lock() {
+  python3 -c 'import fcntl, sys
+fd = int(sys.argv[1])
+try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print(sys.argv[2], file=sys.stderr, flush=True)
+    fcntl.flock(fd, fcntl.LOCK_EX)' "$1" "$2"
+}
 
 cached_app_path() { printf '%s/%s/WorkoutTracker.app\n' "$(cache_root)" "$1"; }
 
+# Every commit builds in one slot, a checkout and DerivedData at a fixed path that stay between builds, so a
+# build compiles only what differs from the last commit built there. A commit's own lock (fd 4) is taken
+# before the slot's (fd 5), so two calls for one commit build it once.
 ensure_cached() {
-  local sha=$1 root app lock scratch tmp
+  local sha=$1 root app lock slot tmp
   root=$(cache_root)
   app=$(cached_app_path "$sha")
   cache_hit "$app" && return 0
@@ -169,27 +193,26 @@ ensure_cached() {
   mkdir -p "$root/logs"
   lock=$root/$sha.lock
   exec 4>>"$lock"
-  python3 -c 'import fcntl, sys
-try: fcntl.flock(4, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    print(sys.argv[1], file=sys.stderr, flush=True)
-    fcntl.flock(4, fcntl.LOCK_EX)' "waiting for another build of ${sha:0:8} into the app cache (lsof $lock lists it)"
+  wait_for_lock 4 "waiting for another build of ${sha:0:8} into the app cache (lsof $lock lists it)"
   if cache_hit "$app"; then exec 4>&-; return 0; fi
-  scratch=$root/$sha.build
+  slot=$root/slot
+  exec 5>>"$slot.lock"
+  wait_for_lock 5 "waiting for the build of another commit into the app cache, then building ${sha:0:8} (lsof $slot.lock lists it)"
   tmp=$root/$sha.tmp
-  without_cache_lock sweep_cache_scratch "$root" "$sha"
+  without_cache_locks sweep_cache_scratch "$root" "$sha"
   rm -rf "$tmp" "${root:?}/$sha"
   echo "building ${sha:0:8} into the app cache at $root (under a minute to a few; give the call a 10 min timeout)" >&2
-  without_cache_lock scratch_checkout "$scratch" "$sha"
-  if ! xcodebuild_build "$scratch/src/WorkoutTracker.xcodeproj" "$scratch/dd" "$root/logs/$sha.log"; then
-    without_cache_lock drop_cache_scratch "$scratch"
+  without_cache_locks slot_checkout "$slot" "$sha"
+  drop_slot_bundles "$slot"
+  if ! xcodebuild_build "$slot/src/WorkoutTracker.xcodeproj" "$slot/dd" "$root/logs/$sha.log"; then
+    without_cache_locks drop_cache_scratch "$slot"
     refuse "app on $sim unchanged: $(installed_line); this $cmd wanted ${sha:0:8} from the app cache, and its build failed" 65
   fi
   mkdir -p "$tmp"
-  cp -R "$scratch/dd/Build/Products/Debug-iphonesimulator/WorkoutTracker.app" "$tmp/"
+  cp -R "$slot/dd/Build/Products/Debug-iphonesimulator/WorkoutTracker.app" "$tmp/"
+  exec 5>&-
   write_stamp "$tmp/WorkoutTracker.app" "$sha" 0 cache
   mv "$tmp" "$root/$sha"
-  without_cache_lock drop_cache_scratch "$scratch"
   exec 4>&-
 }
 
