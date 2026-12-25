@@ -27,9 +27,12 @@ reset
 STUB_LOAD=212.40 WORKOUT_ADMIT_WAIT=0 verify_build; status=$?
 expect "a 1-minute load of 212.40 holds no build" "$status $(builds)" "65 build"
 reset
+rm -f "$WORKOUT_DEV_USAGE_DIR/commands.tsv"
 verify_build; status=$?
 expect "verify.sh build runs in a slot labelled workout-app:verify.sh" "$status $(builds) | $(slots)" \
     "65 build | label=workout-app:verify.sh wait=- nested=no xcodebuild build"
+expect "and it adds one row to the dev-usage ledger, with its status and the leased simulator" \
+    "$(sed 1d "$WORKOUT_DEV_USAGE_DIR/commands.tsv" 2>/dev/null | cut -f3,4,8 | tr '\t\n' ' ;')" "xcodebuild build 65 $sim;"
 reset
 FAKE_HOSTGATE_SAY="hostgate: waiting up to 540 s for a slot" verify_build
 expect "hostgate's wait lines reach stderr through the build log's redirect" "$(grep -c 'waiting up to 540 s' "$root/err")" "1"

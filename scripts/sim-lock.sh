@@ -282,10 +282,13 @@ disk_clear() {
 
 # Every heavy build on this Mac takes one of hostgate's host-wide slots, shared with every repo on it.
 # hostgate's own lines go to fd 6, the caller's stderr. With --log FILE the command's output goes to
-# FILE; redirecting the whole call would bury hostgate's wait lines in it.
+# FILE; redirecting the whole call would bury hostgate's wait lines in it. scripts/dev-usage.sh record
+# meters the command inside the slot, so its row leaves out the wait, and names the simulator when the
+# caller's sim is set.
 with_build_slot() {
   local log=
   [ "${1:-}" != --log ] || { log=$2; shift 2; }
+  set -- "$sim_lock_checkout/scripts/dev-usage.sh" record "${1##*/}${2:+ $2}" ${sim:+--sim "$sim"} -- "$@"
   [ -n "${HOSTGATE_SLOT:-}" ] || wait_until_clear "free disk" disk_clear
   if [ -n "$log" ]; then
     hostgate_run sh -c 'exec "$@" >"$0" 2>&1' "$log" "$@"

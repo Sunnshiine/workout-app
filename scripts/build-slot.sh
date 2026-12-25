@@ -25,7 +25,7 @@ case ${1:-} in
   -h|--help) help; exit 0 ;;
   '') help >&2; exit 2 ;;
 esac
-slot_label= log=()
+slot_label= sim= log=()
 while [ $# -gt 0 ]; do
   case $1 in
     --as) [ $# -ge 2 ] || { help >&2; exit 2; }; slot_label=$2; shift 2 ;;
@@ -36,4 +36,4 @@ done
 [ $# -gt 0 ] || { help >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/sim-lock.sh"
-with_build_slot ${log[@]+"${log[@]}"} "$here/dev-usage.sh" record "${1##*/}${2:+ $2}" -- "$@"
+with_build_slot ${log[@]+"${log[@]}"} "$@"

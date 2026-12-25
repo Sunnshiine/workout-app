@@ -17,11 +17,17 @@ no_hostgate() {
     mv "$root/hostgate.off" "$root/bin/hostgate"
     return $status
 }
+# The rows a command appended to the dev-usage ledger since clear_ledger: "name exit sim;" per run.
+clear_ledger() { rm -f "$WORKOUT_DEV_USAGE_DIR/commands.tsv"; }
+metered() { sed 1d "$WORKOUT_DEV_USAGE_DIR/commands.tsv" 2>/dev/null | cut -f3,4,8 | tr '\t\n' ' ;'; }
 install_line="gh api -H 'Accept: application/vnd.github.raw' repos/Sunnshiine/hostgate/contents/install | sh"
 
 echo "test-sim.sh"
 reset
+clear_ledger
 test_sim; status=$?
+expect "the build adds one row to the dev-usage ledger, with its status and the leased simulator" \
+    "$(metered)" "xcodebuild build-for-testing 65 $sim;"
 expect "the build runs in a slot labelled workout-app:test-sim.sh, and the test run in none" "$status $(builds) | $(slots)" \
     "65 build-for-testing | label=workout-app:test-sim.sh wait=- nested=no xcodebuild build-for-testing"
 reset
@@ -29,9 +35,15 @@ FAKE_HOSTGATE_SAY="hostgate: waiting up to 540 s for a slot" test_sim
 expect "hostgate's wait lines reach stderr, not the build log" \
     "$(grep -c 'waiting up to 540 s' "$root/err") $(cat "$repo"/.build/test-sim/*-build.log | grep -c 'waiting up to')" "1 0"
 reset
+touch "$root/not-a-directory"
+WORKOUT_DEV_USAGE_DIR=$root/not-a-directory test_sim; status=$?
+expect "a ledger it cannot write leaves the build's status alone" "$status $(builds)" "65 build-for-testing"
+reset
+clear_ledger
 FAKE_HOSTGATE_GIVE_UP=1 test_sim; status=$?
 expect "a build hostgate gives up on exits 75 before any xcodebuild, not as a build failure" \
     "$status $(builds) $(grep -c 'build log' "$root/err")" "75  0"
+expect "and it adds no ledger row, since nothing ran" "$(metered)" ""
 expect "and its give-up line is the refusal" "$(grep -m1 '^hostgate:' "$root/err")" \
     "hostgate: gave up waiting for a slot held by workout-app:neighbour"
 expect "then one line names the next step" "$(grep -c 'no host-wide build slot came free in time.*hostgate status.*WORKOUT_ADMIT_WAIT' "$root/err")" "1"
@@ -55,13 +67,14 @@ expect "--no-build takes no slot" "$status $(builds) $(slots)" "65 test-without-
 
 echo "build-slot.sh"
 reset
+clear_ledger
 (cd "$repo" && build_slot sh -c 'echo ran; exit 3'); status=$?
 expect "it runs the command in a slot and exits with the command's status, saying nothing" \
     "$status $(cat "$root/out") $(cat "$root/err")" "3 ran "
 expect "the slot is labelled workout-app:build-slot.sh" "$(cut -d' ' -f1-3 "$root/hostgate.log")" \
     "label=workout-app:build-slot.sh wait=- nested=no"
-expect "and it meters the command into the dev-usage ledger" \
-    "$(tail -1 "$WORKOUT_DEV_USAGE_DIR/commands.tsv" | cut -f2-4)" "$(cd "$repo" && pwd -P)	sh -c	3"
+expect "and it meters the command into the dev-usage ledger once, with no simulator" \
+    "$(metered) $(tail -1 "$WORKOUT_DEV_USAGE_DIR/commands.tsv" | cut -f2)" "sh -c 3 -; $(cd "$repo" && pwd -P)"
 reset
 build_slot --as crap.sh true
 expect "--as names the calling script in the label" "$(cut -d' ' -f1 "$root/hostgate.log")" "label=workout-app:crap.sh"
