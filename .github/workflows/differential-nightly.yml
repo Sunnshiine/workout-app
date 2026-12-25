@@ -70,8 +70,32 @@ jobs:
             echo "Replay: \`DIFF_SEED=$seed DIFF_SEQUENCES=$sequences DIFF_LENGTH=$length swift test --filter DifferentialStateTests/randomSequencesFindNoUnknownDivergence\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Read the toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')
+          swift=$(swift --version 2>/dev/null | grep -oE 'swiftlang-[0-9.]+')
+          echo "key=differential-build-$xcode-$swift" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the build
+        id: build-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .build
+          key: ${{ steps.toolchain.outputs.key }}-${{ github.sha }}
+          restore-keys: ${{ steps.toolchain.outputs.key }}-
+
       - name: Build the tests
         run: swift build --build-tests
+
+      # Saved before the search, so a night that finds a new divergence still leaves its build.
+      - name: Save the build
+        if: github.event_name != 'pull_request' && steps.build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .build
+          key: ${{ steps.toolchain.outputs.key }}-${{ github.sha }}
 
       # A filter that matches no test, or a search the missing knobs skip, passes with nothing run,
       # so a log without the line the search prints last fails the step.
