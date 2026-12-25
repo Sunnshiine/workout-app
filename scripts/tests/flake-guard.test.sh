@@ -1,4 +1,5 @@
 #!/bin/bash
+# script-tests: serial, because it runs the guard against 1 s stall and budget limits.
 set -uo pipefail
 
 # shellcheck source=scripts/tests/flake-guard-harness.sh
