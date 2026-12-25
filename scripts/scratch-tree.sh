@@ -2,6 +2,9 @@
 # The slot locks live under the git dir, where neither git clean -x nor rm -rf .build reaches: a
 # deleted lock file would let a second run take a slot the first still holds.
 
+# shellcheck source=scripts/derived-data.sh
+. "$(dirname "${BASH_SOURCE[0]}")/derived-data.sh"
+
 # Sets $scratch to a slot locked for this process. Call it directly, never through $(...): the lock
 # lives on fd 8 of the calling shell, and its exit 75 must end the caller. fd 9 is sim-lock.sh's
 # simulator lock, which the slot's test-sim.sh takes and closes for its children.
@@ -32,13 +35,12 @@ scratch_claim() {
 # Removes every slot no live run holds, with the DerivedData its simulator builds left, including
 # DerivedData whose slot folder is already gone.
 scratch_clean() {
-  local n slots="" plist workspace paths
+  local n slots="" folder workspace paths
   _scratch_env
   for n in "$pool"/*; do slots="$slots ${n##*/}"; done
-  for plist in ~/Library/Developer/Xcode/DerivedData/WorkoutTracker-*/info.plist; do
-    workspace=$(plutil -extract WorkspacePath raw "$plist" 2>/dev/null) || continue
+  while IFS=$'\t' read -r folder workspace; do
     case $workspace in "$pool"/*/WorkoutTracker.xcodeproj) n=${workspace#"$pool"/}; slots="$slots ${n%%/*}" ;; esac
-  done
+  done < <(derived_data_workspaces)
   for n in $(printf '%s\n' $slots | grep -x '[0-9][0-9]*' | sort -un); do
     if ! _scratch_lock "$n" "mutate.sh --clean-scratch"; then
       echo "kept $pool/$n: $held_by"
@@ -46,10 +48,9 @@ scratch_clean() {
     fi
     paths=()
     [ ! -d "$pool/$n" ] || paths+=("$pool/$n")
-    for plist in ~/Library/Developer/Xcode/DerivedData/WorkoutTracker-*/info.plist; do
-      [ "$(plutil -extract WorkspacePath raw "$plist" 2>/dev/null)" != "$pool/$n/WorkoutTracker.xcodeproj" ] ||
-        paths+=("${plist%/info.plist}")
-    done
+    while IFS=$'\t' read -r folder workspace; do
+      [ "$workspace" != "$pool/$n/WorkoutTracker.xcodeproj" ] || paths+=("$folder")
+    done < <(derived_data_workspaces)
     echo "removed $pool/$n ($(($(du -sk "${paths[@]}" | awk '{ kb += $1 } END { print kb }') / 1024)) MB)"
     git worktree remove --force "$pool/$n" 2>/dev/null || true
     rm -rf "${paths[@]}" "$locks/$n.owner"
