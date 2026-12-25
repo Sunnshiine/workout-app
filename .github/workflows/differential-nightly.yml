@@ -86,6 +86,16 @@ jobs:
           key: ${{ steps.toolchain.outputs.key }}-${{ github.sha }}
           restore-keys: ${{ steps.toolchain.outputs.key }}-
 
+      # The build system takes a file whose mtime moved as changed, and a checkout stamps every file with
+      # the current time. An mtime drawn from the blob's hash moves exactly when the content does.
+      - name: Date the sources by content
+        run: |
+          set -euo pipefail
+          git ls-files -sz Package.swift Package.resolved Sources Tests | perl -0ne '
+            /^\d+ ([0-9a-f]{8})[0-9a-f]* \d\t(.*)\0/s or die "unexpected entry: $_";
+            my $mtime = 946684800 + hex($1) % 700000000;
+            utime($mtime, $mtime, $2) or die "utime $2: $!";'
+
       - name: Build the tests
         run: swift build --build-tests
 
