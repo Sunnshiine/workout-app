@@ -146,6 +146,7 @@ trap 'echo "test-sim: stopped by SIGALRM, most likely a caller'"'"'s alarm bound
 repo=$(cd "$(dirname "$0")/.." && pwd)
 lease_mode_set=${WORKOUT_LEASE_MODE:+1}
 . "$repo/scripts/sim-lock.sh"
+. "$repo/scripts/lean-build.sh"
 . "$repo/scripts/same-process.sh"
 . "$repo/scripts/sandbox-preflight.sh"
 . "$repo/scripts/test-run-idle.sh"
@@ -210,7 +211,8 @@ if [ $build = 1 ]; then
   # The build runs as a job this script waits on, so a signal stops it at once rather than once it ends.
   slot_stoppable=1
   with_build_slot --log "$logs/$stamp-build.log" xcodebuild build-for-testing -project "$project" -scheme WorkoutTracker \
-    -destination "$destination" -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO || rc=$?
+    -destination "$destination" -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO \
+    "${lean_build_settings[@]}" || rc=$?
   [ $rc != 75 ] || [ -e "$logs/$stamp-build.log" ] || exit 75
   [ $rc = 0 ] || { grep -m 20 -E "error:|BUILD FAILED" "$logs/$stamp-build.log" >&2 || true; echo "build log: $logs/$stamp-build.log" >&2; exit 65; }
 fi

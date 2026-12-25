@@ -24,6 +24,8 @@ EOF
 script_dir=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=scripts/scratch-tree.sh
 . "$script_dir/scratch-tree.sh"
+# shellcheck source=scripts/lean-build.sh
+. "$script_dir/lean-build.sh"
 
 case ${1:-} in
     -h | --help) usage; exit 0 ;;
@@ -55,7 +57,7 @@ run_step() {
         xcode-bft)
             "$script_dir/build-slot.sh" --as check-each-commit.sh --log "$2" xcodebuild build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker \
                 -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation -skipMacroValidation \
-                CODE_SIGNING_ALLOWED=NO
+                CODE_SIGNING_ALLOWED=NO "${lean_build_settings[@]}"
             ;;
     esac
 }
