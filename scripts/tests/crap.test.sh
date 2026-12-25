@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-tests: serial, because it asserts a lookup gives up in under 10 s.
 # shellcheck disable=SC2016  # stubs hold literal $
 set -uo pipefail
 # CI sets GITHUB_ACTIONS, under which test-log-summary.sh adds ::error lines these checks do not expect.

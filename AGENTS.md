@@ -71,6 +71,7 @@ scripts/build-slot.sh swift test                  # unit + component; no Secrets
 scripts/build-slot.sh swift test --filter ActiveSetFocusManagerTests  # one file's tests, about a second
 scripts/lint.sh [file.swift ...]                  # what CI runs, the line below included (the whole-tree run needs `gh auth login`); or SwiftLint on just those files; --fix autocorrects SwiftLint first
 scripts/swift-format-changed.sh [--fix] [<base>]  # swift-format the Swift files this branch changes, as CI does
+scripts/run-script-tests.sh                        # every script test, as CI runs them; --help says when a test needs the serial mark
 scripts/crap.sh gate                              # the change-risk gate CI runs (ADR-0016)
 scripts/test-sim.sh unit                          # simulator suites from one build: unit | visual | ui | all; leases its simulator from Simlock
 scripts/test-sim.sh --sim <UDID> unit              # name the simulator of the Simlock lease you hold; without --sim a run uses that lease anyway

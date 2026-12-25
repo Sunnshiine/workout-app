@@ -1,4 +1,5 @@
 #!/bin/bash
+# script-tests: serial, because it runs lookups against bounds as short as 0.3 s.
 set -uo pipefail
 
 # shellcheck source=scripts/tests/sim-mcp-hook-harness.sh

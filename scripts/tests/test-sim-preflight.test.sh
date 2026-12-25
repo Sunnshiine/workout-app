@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-tests: serial, because a 7 s check must beat a 12 s bound.
 set -uo pipefail
 
 # shellcheck source=scripts/tests/test-sim-harness.sh

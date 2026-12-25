@@ -1,4 +1,5 @@
 #!/bin/bash
+# script-tests: serial, because it asserts a stop takes under 10 s.
 # Every heavy build runs in a host-wide hostgate slot (scripts/build-slot.sh), with the harness's fake
 # hostgate (fake-hostgate) standing in for the real one. hostgate's own tests cover the slots.
 set -uo pipefail
