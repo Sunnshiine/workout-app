@@ -73,6 +73,9 @@ fix that load.
   as jenns-app does.
 - Worktrees on older commits keep their own `sim-pool.sh` and its `workout-lane-*` simulators until
   they rebase. Nothing here deletes those simulators. Prune them by hand once no lane uses them.
+  *(Amended 2026-12-25: `scripts/prune-merged-worktrees.sh --legacy-sims` lists them, and `--apply`
+  deletes the ones Shutdown and unused for 30 days. An older worktree's `sim-pool.sh` makes its
+  simulator again if it needs one.)*
 - The overnight load needs its own fix, on builds. A host-wide build gate across apps is the next
   thing to measure.
 

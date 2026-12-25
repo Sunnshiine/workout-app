@@ -133,7 +133,7 @@ STUB
 }
 
 # ---------------------------------------------------------------- assertions
-candidates() { awk '/^CANDIDATES$/{f=1;next} /^KEPT$/{f=0} f' "$root/out.txt"; }
+candidates() { awk '/^CANDIDATES$/{f=1;next} /^DERIVEDDATA$/{f=0} f' "$root/out.txt"; }
 
 assert_candidate() {
     # assert_candidate <case> <branch>
@@ -340,7 +340,7 @@ done
 say
 say "=== size column is populated without --no-size ==="
 GH_STUB_PRS="$root/race-prs.json" "$prune" --repo "$race_repo" >"$root/size.txt" 2>&1
-if awk '/^CANDIDATES$/{f=1;next} /^KEPT$/{f=0} f' "$root/size.txt" \
+if awk '/^CANDIDATES$/{f=1;next} /^DERIVEDDATA$/{f=0} f' "$root/size.txt" \
    | awk 'NR>1 && NF { if ($4 == "-") bad=1 } END { exit bad }'; then
     ok "every candidate reports a size on disk"
 else
