@@ -143,6 +143,33 @@ STUB_RC=0 WANT_STATUS=65 check "a swift test run in which no test ran says so an
 STUB_RC=0 WANT_STATUS=65 check "an xcodebuild run in which no test ran says so and exits 65 before it scores coverage" \
     "crap.sh: no test ran; see .build/crap/test.log" --xcodebuild "$root/xcodebuild"
 
+# A swift that writes its profile and names its products under the scratch path it is given, as SwiftPM does.
+cp "$root/bin/swift" "$root/swift-stub"
+cat >"$root/bin/swift" <<'STUB'
+#!/bin/sh
+scratch=.build mode=$1
+while [ $# -gt 0 ]; do
+    case $1 in
+        --scratch-path) scratch=$2; shift ;;
+        --show-bin-path) mode=bin ;;
+    esac
+    shift
+done
+case $mode in
+    test) mkdir -p "$scratch/debug/codecov" && : >"$scratch/debug/codecov/default.profdata" ;;
+    bin) echo "$scratch/debug"; exit ;;
+esac
+cat "$STUB_LOG"
+STUB
+printf '%s\n' "✔ Test run with 74 tests in 5 suites passed after 0.051 seconds." >"$root/test.log"
+mkdir -p "$repo/.build/debug" && echo plain >"$repo/.build/debug/product"
+STUB_LOG=$root/test.log PATH="$root/bin:$PATH" "$repo/scripts/crap.sh" gate >"$root/out" 2>"$root/err"
+got="$(tail -1 "$root/err") | $(cd "$repo" && find .build/debug .build/coverage -type f | sort | tr '\n' ' ')"
+want="crap.sh: binary not found at .build/coverage/debug/WorkoutTrackerTests.xctest/Contents/MacOS/WorkoutTrackerTests. Run scripts/crap.sh gate without --no-test. | .build/coverage/debug/codecov/default.profdata .build/debug/product "
+if [ "$got" = "$want" ]; then ok "the coverage run builds, profiles and exports from .build/coverage, not plain swift test's .build"
+else bad "the coverage run stays in .build/coverage: got $got"; fi
+mv "$root/swift-stub" "$root/bin/swift"
+
 rm -f "$root/tool-calls"
 STUB_LOG=$root/test.log WORKOUT_DISK_FLOOR=99999999 WORKOUT_ADMIT_WAIT=0 PATH="$root/bin:$PATH" \
     "$repo/scripts/crap.sh" gate >"$root/out" 2>"$root/err"
