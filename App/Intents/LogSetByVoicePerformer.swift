@@ -52,21 +52,10 @@ final class LogSetByVoicePerformer: LogSetByVoicePerforming {
             focus: focus,
             restTimer: restTimer,
             liveActivity: liveActivity,
-            signIn: GoogleSignInRestorer(),
             clock: ContinuousListeningClock()
         )
         if let refusal = await background.run().refusal {
             throw refusal
         }
-    }
-}
-
-@MainActor
-final class GoogleSignInRestorer: SignInRestoring {
-    func restorePreviousSignIn() async -> Bool {
-        #if DEBUG
-            if UITestFixture.isEnabled { return true }
-        #endif
-        return await GoogleAuth.restorePreviousSignIn()
     }
 }

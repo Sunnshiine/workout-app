@@ -11,7 +11,7 @@ final class SyncCoordinator {
     private(set) var outcome: SyncOutcome = .clear
 
     private let client: any SheetsClient
-    private let context: ModelContext
+    let context: ModelContext
     private let sheetWritePlanner: SheetWritePlanner
     private let lastPerformed: any LastPerformedIndexing
     private let historyFill: ExerciseHistoryFill?
@@ -21,6 +21,10 @@ final class SyncCoordinator {
     private(set) var inFlightHistoryFill: Task<ExerciseHistoryFill.Outcome, Never>?
     private var activeSyncCount = 0
     private var activePendingWriteFlushCount = 0
+    /// The end of the line that flushes and syncs' Sheet reads wait in.
+    private var lastTurn: Task<Void, Never>?
+    /// The flush that has yet to read the queue. Every request made meanwhile shares it.
+    private var waitingFlush: (spreadsheetId: String, task: Task<SyncOutcome, Never>)?
 
     func hasPendingWrites() throws -> Bool {
         guard activePendingWriteFlushCount == 0 else {
@@ -77,13 +81,40 @@ final class SyncCoordinator {
     }
 
     func flushPending(spreadsheetId: String) async {
-        outcome = await flushQueue(spreadsheetId: spreadsheetId)
+        outcome = await finish(requestFlush(spreadsheetId: spreadsheetId))
     }
 
-    private func flushQueue(spreadsheetId: String) async -> SyncOutcome {
+    private func finish(_ flush: Task<SyncOutcome, Never>) async -> SyncOutcome {
         activePendingWriteFlushCount += 1
         defer { activePendingWriteFlushCount -= 1 }
+        return await flush.value
+    }
 
+    /// Two flushes at once would plan the same Set Log twice, and the later write could put back a
+    /// cell the Sheet already holds more Sets in (#702).
+    private func requestFlush(spreadsheetId: String) -> Task<SyncOutcome, Never> {
+        if let waitingFlush, waitingFlush.spreadsheetId == spreadsheetId { return waitingFlush.task }
+        let flush = takeTurn { [self] in
+            waitingFlush = nil
+            return await sendQueue(spreadsheetId: spreadsheetId)
+        }
+        waitingFlush = (spreadsheetId, flush)
+        return flush
+    }
+
+    /// Runs `work` once everything asked for before it has finished. `work` must not wait for a turn
+    /// asked for after its own.
+    private func takeTurn<Answer: Sendable>(_ work: @escaping @MainActor () async -> Answer) -> Task<Answer, Never> {
+        let ahead = lastTurn
+        let turn = Task {
+            _ = await ahead?.value
+            return await work()
+        }
+        lastTurn = Task { _ = await turn.value }
+        return turn
+    }
+
+    private func sendQueue(spreadsheetId: String) async -> SyncOutcome {
         let pending = pendingWriteFlushQueue()
         guard !pending.isEmpty else { return .clear }
 
@@ -102,15 +133,28 @@ final class SyncCoordinator {
 
         syncLogger.info("Starting sync for spreadsheetId: \(spreadsheetId, privacy: .private(mask: .hash))")
 
-        let flushOutcome = await flushQueue(spreadsheetId: spreadsheetId)
+        let flush = requestFlush(spreadsheetId: spreadsheetId)
+        let read = takeTurn { [self] in
+            await readBlock(spreadsheetId: spreadsheetId, flushOutcome: flush.value)
+        }
+        _ = await finish(flush)
+        guard let fillRequest = await read.value else { return false }
+        launchHistoryFill(fillRequest)
+        return true
+    }
 
+    /// Replaces the cached Block with the Sheet's, and returns the Exercise History fill to run next,
+    /// or nil when the read failed. It holds one turn from the read to the replacement. A flush in
+    /// between could land a Set Log the read missed and delete the `PendingWrite` that overlays it,
+    /// which would leave the Set not logged in the cache.
+    private func readBlock(spreadsheetId: String, flushOutcome: SyncOutcome) async -> ExerciseHistoryFill.Request? {
         do {
             let titles = try await client.listTabTitles(spreadsheetId: spreadsheetId)
             syncLogger.debug("Tab titles: \(titles, privacy: .private)")
             guard let tab = currentBlockTab(from: titles) else {
                 syncLogger.error("No block tab matched from titles: \(titles, privacy: .private)")
                 outcome = .sync(sheetRead: .noBlockTab, flush: flushOutcome)
-                return false
+                return nil
             }
             syncLogger.debug("Selected tab: \(tab, privacy: .public)")
             let snapshot = try await client.fetchTabSnapshot(spreadsheetId: spreadsheetId, tabName: tab)
@@ -124,19 +168,16 @@ final class SyncCoordinator {
             }
             outcome = .sync(sheetRead: SyncOutcome(parseWarnings: parsed.warnings), flush: flushOutcome)
             syncLogger.info("Done, outcome: \(String(describing: self.outcome), privacy: .public)")
-            launchHistoryFill(
-                ExerciseHistoryFill.Request(
-                    spreadsheetId: spreadsheetId,
-                    tabTitles: titles,
-                    currentTab: tab,
-                    baseNames: parsed.block.exerciseBaseNames
-                )
+            return ExerciseHistoryFill.Request(
+                spreadsheetId: spreadsheetId,
+                tabTitles: titles,
+                currentTab: tab,
+                baseNames: parsed.block.exerciseBaseNames
             )
-            return true
         } catch {
             syncLogger.error("Sync failed: \(String(describing: error), privacy: .private)")
             outcome = .sync(sheetRead: .sheetUnreachable, flush: flushOutcome)
-            return false
+            return nil
         }
     }
 
@@ -232,26 +273,6 @@ extension SyncCoordinator {
     func fetchPendingWriteRecords() throws -> [PendingWrite] {
         let descriptor = FetchDescriptor<PendingWrite>(sortBy: [SortDescriptor(\.createdAt)])
         return try context.fetch(descriptor)
-    }
-
-    func fetchWriteTargetAuditRecords() throws -> [WriteTargetAuditEntry] {
-        var descriptor = FetchDescriptor<WriteTargetAuditEntry>(
-            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
-        )
-        descriptor.fetchLimit = WriteTargetAuditEntry.limit
-        return try context.fetch(descriptor)
-    }
-
-    func clearWriteTargetAuditLog() throws {
-        do {
-            for entry in try context.fetch(FetchDescriptor<WriteTargetAuditEntry>()) {
-                context.delete(entry)
-            }
-            try context.save()
-        } catch {
-            context.rollback()
-            throw error
-        }
     }
 
     fileprivate func flushPendingWrites(
@@ -436,54 +457,5 @@ extension SyncCoordinator {
         let snapshot = flushContext.planner.snapshot(for: sheetSnapshot)
         snapshots[tab] = snapshot
         return snapshot
-    }
-
-    func recordWriteTargetAudit(
-        for write: PendingWrite,
-        details: SheetWriteAuditDetails,
-        finalStatus: WriteTargetAuditStatus,
-        message: String?
-    ) {
-        context.insert(
-            WriteTargetAuditEntry(
-                recordedSession: write.recordedSession,
-                exerciseName: write.exercise.name.entered,
-                setIndex: write.setIndex,
-                column: write.column,
-                selectedA1Target: details.selectedA1Target,
-                rowScanDetails: details.rowScanDetails,
-                expectedCurrentValue: write.expectedCurrentValue,
-                currentValue: details.currentValue,
-                valueCheckOutcome: details.valueCheckOutcome,
-                finalStatus: finalStatus,
-                message: message
-            )
-        )
-        pruneWriteTargetAuditLog()
-    }
-
-    func recordWriteTargetAuditConflictWithoutPlanning(for write: PendingWrite, message: String) {
-        recordWriteTargetAudit(
-            for: write,
-            details: SheetWriteAuditDetails(
-                selectedA1Target: nil,
-                rowScanDetails: "Not evaluated: paired Set Log failed before this write was planned.",
-                currentValue: nil,
-                valueCheckOutcome: "Not checked because no target was selected."
-            ),
-            finalStatus: .conflict,
-            message: message
-        )
-    }
-
-    func pruneWriteTargetAuditLog() {
-        var descriptor = FetchDescriptor<WriteTargetAuditEntry>(
-            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
-        )
-        descriptor.fetchLimit = WriteTargetAuditEntry.limit + 1
-        guard let entries = try? context.fetch(descriptor), entries.count > WriteTargetAuditEntry.limit else { return }
-        for entry in entries.dropFirst(WriteTargetAuditEntry.limit) {
-            context.delete(entry)
-        }
     }
 }

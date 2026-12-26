@@ -40,7 +40,6 @@ final class LockScreenPress {
         restTimer: RestTimer,
         liveActivity: any DictationLiveActivityAdapter,
         settle: RPEFaceSettle,
-        signIn: any SignInRestoring,
         clock: any ListeningClock
     ) {
         self.app = app
@@ -49,7 +48,7 @@ final class LockScreenPress {
         self.liveActivity = liveActivity
         self.settle = settle
         self.clock = clock
-        writes = HeadlessWrites(app: app, focus: focus, restTimer: restTimer, signIn: signIn, clock: clock)
+        writes = HeadlessWrites(app: app, focus: focus, restTimer: restTimer, clock: clock)
     }
 
     /// Turns the card to `face` and writes nothing. `setIdentity` names the Set whose Set Log the

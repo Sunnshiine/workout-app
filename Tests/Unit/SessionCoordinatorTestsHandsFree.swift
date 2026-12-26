@@ -222,23 +222,28 @@ func makeHandsFreeFixture(
 }
 
 @MainActor
-@Test func aRequestThatArrivesWhileTheSignInRestoresListensAndLogsOnceTheRestoreSignsIn() async throws {
+@Test func aRequestThatArrivesBeforeGoogleAnswersForTheSavedSignInListensAndLogs() async throws {
     let settings = SettingsStore(defaults: .inMemory())
     settings.setSpreadsheet(id: "SHEET123", title: "Training Log")
+    let google = ScriptedGoogle(holding: true)
+    google.held = HeldCall()
+    let saved = SavedSignIn(provider: google, settings: settings)
     let session = makeCoordinatorSession()
     let fixture = makeHandsFreeFixture(showing: nil, current: session, requested: false)
-    let reportOnboardingAsRootViewDoes = { fixture.entry.reportOnboarding(isShown: settings.needsOnboarding) }
-    reportOnboardingAsRootViewDoes()
+    let restore = Task { await saved.restore() }
+    await google.held.waitUntilHeld(orRecord: "Google was never asked")
 
+    fixture.entry.reportOnboarding(isShown: !settings.isConfigured)
     fixture.entry.deliver(.dictateCurrentSet)
-    settings.isSignedIn = true
-    reportOnboardingAsRootViewDoes()
     fixture.show(session)
 
     let slot = try fixture.card(in: session)
     #expect(fixture.coordinator.startsHandsFree(slot))
     let outcome = await fixture.listenUntilQuiet(on: slot)
     #expect(outcome == .logged(SetLog(weight: .pounds(185), reps: 6, rpe: .seven), heard: "185 for 6 at 7"))
+    #expect(google.held.isHeld, "Google answered before the Set was logged")
+    google.held.release()
+    await restore.value
 }
 
 @MainActor

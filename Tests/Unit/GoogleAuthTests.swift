@@ -1,13 +1,13 @@
+import AppAuthCore
+import GoogleSignIn
 import Testing
 
 @testable import WorkoutTracker
 
-@MainActor
-@Test func googleAuthRequiresSheetsAndDriveMetadataScopes() {
-    let sheetsScope = "https://www.googleapis.com/auth/spreadsheets"
-    let driveScope = "https://www.googleapis.com/auth/drive.metadata.readonly"
-
-    #expect(GoogleAuth.hasRequiredScopes([sheetsScope, driveScope]))
-    #expect(!GoogleAuth.hasRequiredScopes([sheetsScope]))
-    #expect(!GoogleAuth.hasRequiredScopes(nil))
+/// `Sources/` cannot import Google's SDK, so it spells the errors that sign the athlete out.
+@Test func theErrorsThatSignTheAthleteOutAreTheOnesGooglesSDKThrows() {
+    #expect(SavedSignIn.revoked.domain == OIDOAuthTokenErrorDomain)
+    #expect(SavedSignIn.revoked.code == OIDErrorCodeOAuthToken.invalidGrant.rawValue)
+    #expect(SavedSignIn.noneHeld.domain == GIDSignInError.errorDomain)
+    #expect(SavedSignIn.noneHeld.code == GIDSignInError.hasNoAuthInKeychain.rawValue)
 }

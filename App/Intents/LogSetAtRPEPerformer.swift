@@ -43,7 +43,6 @@ final class LogSetAtRPEPerformer: LockScreenPressPerforming {
             restTimer: restTimer,
             liveActivity: liveActivity,
             settle: settle,
-            signIn: GoogleSignInRestorer(),
             clock: clock
         )
     }

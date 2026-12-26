@@ -12,7 +12,6 @@ struct BackgroundDictationHarness {
     let dictation: SetDictation
     let clock = ManualListeningClock()
     let liveActivity = SpyDictationLiveActivity()
-    let signIn = FakeSignIn()
     /// The process's focus, which a stage binds when a test puts one up.
     let focus = ActiveSetFocusManager(session: nil)
     /// The process's one rest, which the stage's pill, the Live Activity, and the rest-end
@@ -22,7 +21,7 @@ struct BackgroundDictationHarness {
     let restExpiry = MockRestExpiryScheduler()
     let background: BackgroundDictation
 
-    init(hearing candidates: [String], selectingSpreadsheet: Bool = true, sheet: HeldWriteSheetsClient? = nil) async throws {
+    init(hearing candidates: [String], selectingSpreadsheet: Bool = true, sheet: (any SheetsClient)? = nil) async throws {
         try await self.init(
             transcriber: CannedSetTranscriber(candidates: candidates),
             reading: .heard(candidates.first ?? "", segments: []),
@@ -36,7 +35,7 @@ struct BackgroundDictationHarness {
         transcriber: any SetTranscriber,
         reading read: RecordingDecode.Result,
         selectingSpreadsheet: Bool = true,
-        sheet: HeldWriteSheetsClient? = nil
+        sheet: (any SheetsClient)? = nil
     ) async throws {
         app = try WorkoutApplication(
             environment: AppEnvironment(
@@ -63,7 +62,6 @@ struct BackgroundDictationHarness {
             focus: focus,
             restTimer: restTimer,
             liveActivity: liveActivity,
-            signIn: signIn,
             clock: clock
         )
     }
@@ -105,7 +103,7 @@ struct BackgroundDictationHarness {
     func expectNothingWritten(sourceLocation: SourceLocation = #_sourceLocation) throws {
         #expect(try app.session(nil).exercises[0].sets[0].state == "pending", sourceLocation: sourceLocation)
         #expect(try app.sync.fetchPendingWriteRecords().isEmpty, sourceLocation: sourceLocation)
-        #expect(signIn.restores == 0, "nothing to flush", sourceLocation: sourceLocation)
+        #expect(background.flushing == nil, "nothing to flush", sourceLocation: sourceLocation)
     }
 }
 
@@ -189,16 +187,6 @@ final class SpyDictationLiveActivity: DictationLiveActivityAdapter {
 
     func withdrawReadback() async {
         withdrawals += 1
-    }
-}
-
-@MainActor
-final class FakeSignIn: SignInRestoring {
-    private(set) var restores = 0
-
-    func restorePreviousSignIn() async -> Bool {
-        restores += 1
-        return true
     }
 }
 

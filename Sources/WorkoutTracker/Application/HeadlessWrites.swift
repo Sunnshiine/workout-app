@@ -1,7 +1,7 @@
 import Foundation
 
 /// What follows a write made with no stage on screen, whichever surface pressed: the rest the stage
-/// would start, and a flush that restores the sign-in no scene did.
+/// would start, and a flush.
 @MainActor
 final class HeadlessWrites {
     /// How long the flush may hold the run after the result shows. A flush still going runs on,
@@ -13,7 +13,6 @@ final class HeadlessWrites {
     /// The process's one rest, which a write here starts as the stage would: its pill, the Live
     /// Activity, and the rest-end notification all read it.
     private let restTimer: RestTimer
-    private let signIn: any SignInRestoring
     private let clock: any ListeningClock
     /// Held so the flush outlives `flushWait`; nil until a write asks for one.
     private(set) var flushing: Task<FlushReport?, Never>?
@@ -22,13 +21,11 @@ final class HeadlessWrites {
         app: WorkoutApplication,
         focus: ActiveSetFocusManager,
         restTimer: RestTimer,
-        signIn: any SignInRestoring,
         clock: any ListeningClock
     ) {
         self.app = app
         self.focus = focus
         self.restTimer = restTimer
-        self.signIn = signIn
         self.clock = clock
     }
 
@@ -70,11 +67,8 @@ final class HeadlessWrites {
         return .rest(content)
     }
 
-    /// Restores the sign-in when no scene has, then flushes for at most `flushWait`.
+    /// Flushes for at most `flushWait`, the restore of the saved sign-in included.
     func flush() async {
-        if !app.settings.isSignedIn, await signIn.restorePreviousSignIn() {
-            app.settings.isSignedIn = true
-        }
         let flushing = Task { @MainActor [app] in try? await app.flush() }
         self.flushing = flushing
         await BoundedWait.wait(for: flushing, until: clock.now + Self.flushWait, on: clock)

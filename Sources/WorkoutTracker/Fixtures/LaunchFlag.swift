@@ -148,14 +148,6 @@
                 + " stops the app."
         )
 
-        static let lateSignIn = LaunchFlag(
-            argument: "-UITEST_LATE_SIGN_IN",
-            kind: .switch,
-            meaning:
-                "Restores the sign-in for 3 seconds after launch, showing onboarding meanwhile, then signs in,"
-                + " as restoring a Google sign-in does on a device."
-        )
-
         static let currentSessionOverride = LaunchFlag(
             argument: "-UITEST_CURRENT_SESSION_OVERRIDE",
             kind: .switch,
@@ -236,7 +228,6 @@
             .offline,
             .slowSync,
             .coachEdit,
-            .lateSignIn,
             .currentSessionOverride,
             .moveOnCelebration,
             .appearance,

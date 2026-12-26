@@ -233,20 +233,7 @@ private let logged235 = SetLog(weight: .pounds(235), reps: 5, rpe: .seven)
     #expect(harness.liveActivity.finalReadback == .notLogged("The Set changed while listening"))
     #expect(set.setLog == onTheCard, "what was heard does not overwrite the Set")
     #expect(try harness.app.sync.fetchPendingWriteRecords().count == 1, "only the card's write is queued")
-    #expect(harness.signIn.restores == 0, "nothing of this press to flush")
-}
-
-@MainActor
-@Test func theSignInIsRestoredBeforeTheFlushOnlyWhenNoSceneDid() async throws {
-    let cold = try await BackgroundDictationHarness(hearing: ["235 for 5 at 7"])
-    _ = await cold.runUntilQuiet()
-    #expect(cold.signIn.restores == 1)
-    #expect(cold.app.settings.isSignedIn)
-
-    let warm = try await BackgroundDictationHarness(hearing: ["235 for 5 at 7"])
-    warm.app.settings.isSignedIn = true
-    _ = await warm.runUntilQuiet()
-    #expect(warm.signIn.restores == 0)
+    #expect(harness.background.flushing == nil, "nothing of this press to flush")
 }
 
 @MainActor
