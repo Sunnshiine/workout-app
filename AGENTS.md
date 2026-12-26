@@ -163,7 +163,9 @@ more) starts no CI run. Every PR starts a Receipts run, and when no other workfl
 - `test-sim.sh` exits 69 when the simulator broke rather than a test, as when a launch returns no
   process handle (#537), or when Simlock took its lease back. Rerun the same command; do not debug
   the app. It stops an xcodebuild that sits silent and idle `WORKOUT_TEST_IDLE_SECONDS` (300) after
-  its last test, says so, and exits on the tests' result. A signal, such as a caller's
+  its last test, says so, and exits on the tests' result. When no test starts or finishes for
+  `WORKOUT_TEST_STALL_SECONDS` (600), it stops the run, names the tests that never finished, and
+  exits 79. That is a hung test, so debug it instead of rerunning. A signal, such as a caller's
   `perl -e 'alarm N'` bound, stops its build or test run at once and exits 128+N.
 - macOS has no `timeout`, so `timeout N cmd` exits 127 without running the command.
 - The `WorkoutTracker` scheme launches against local fixtures (`-UITEST_FIXTURE true`), never the

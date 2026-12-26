@@ -118,13 +118,12 @@ if [ "$selected" -eq 0 ]; then
     finish nothing 0
 fi
 
-# reached: identifier, declaration, and the highest repetition the log shows that test starting,
-# one row per selected test. A display name hides the identifier from the log, so a test the log
-# never names gets the run's highest. unfinished: each test, as logged, that started and never
-# passed or failed, with its declaration when its base name maps to one.
-tally() {
-    awk -F'\t' -v want="$1" "$base_name"'
-        FILENAME == ARGV[1] { id[++n] = $1; declaration[n] = $2; at[base($1)] = $2; next }
+# Writes reached.tsv, one row per selected test: identifier, declaration, and the highest repetition
+# the log shows that test starting. A display name hides the identifier from the log, so a test the
+# log never names gets the run's highest.
+tally_reached() {
+    awk -F'\t' "$base_name"'
+        FILENAME == ARGV[1] { id[++n] = $1; declaration[n] = $2; next }
         / Test run started/ { next }
         /^[^ ]+ Test .* started( \(repetition [0-9]+\))?\.$/ {
             name = $0
@@ -144,26 +143,14 @@ tally() {
             sub(/^[^ ]+ Test /, "", name)
             if (k > reached[name]) reached[name] = k
             if (k > most) most = k
-            running[name] = 1
-            next
-        }
-        /^[^ ]+ Test .* (passed|failed) after / && !/ Test run with / {
-            name = $0
-            sub(/^[^ ]+ Test /, "", name)
-            sub(/ (with [0-9]+ test cases? )?(passed|failed) after .*/, "", name)
-            delete running[name]
         }
         END {
-            if (want == "reached") for (i = 1; i <= n; i++) {
+            for (i = 1; i <= n; i++) {
                 last = id[i]
                 sub(/.*\//, "", last)
                 print id[i] "\t" declaration[i] "\t" (last in reached ? reached[last] : most + 0)
             }
-            else for (name in running) print name "\t" at[base(name)]
-        }' "$run/selection.tsv" "$log"
-}
-tally_reached() {
-    tally reached >"$run/reached.tsv"
+        }' "$run/selection.tsv" "$log" >"$run/reached.tsv"
     reached=$(cut -f3 "$run/reached.tsv" | sort -n | head -1)
 }
 
@@ -179,7 +166,10 @@ stop() {
 
 report_hung() {
     echo "flake-guard: $1; killed the run on repetition $reached of $iterations"
-    tally unfinished | LC_ALL=C sort >"$run/unfinished.tsv"
+    awk -v mode=unfinished -f scripts/test-log.awk "$log" |
+        awk -F'\t' "$base_name"'
+            FILENAME == ARGV[1] { at[base($1)] = $2; next }
+            { print $0 "\t" at[base($0)] }' "$run/selection.tsv" - >"$run/unfinished.tsv"
     [ -s "$run/unfinished.tsv" ] || echo "  no test was running when it stopped; see $log"
     while IFS=$'\t' read -r name declaration; do
         echo "  ✘ $name${declaration:+  $declaration}"
