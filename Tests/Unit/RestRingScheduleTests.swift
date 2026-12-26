@@ -50,6 +50,22 @@ func restRingMovesItsTipAtMostOneDevicePixelARedraw(
     #expect(tips.last == 0)
 }
 
+@Test(arguments: [30.0, 120, 600], [false, true])
+func restRingShowsItsArcOnEveryRedrawBeforeTheRestsEndAndNoneAtIt(
+    duration: TimeInterval,
+    reduceMotion: Bool
+) {
+    let ring = ring(duration, reduceMotion: reduceMotion)
+    let dates = redraws(ring)
+    let withArc = dates.filter { date in
+        RestPillUrgencyCue(remaining: ring.interval.remaining(at: date), reduceMotion: reduceMotion)
+            .showsRingArc
+    }
+
+    #expect(withArc == Array(dates.dropLast()))
+    #expect(dates.last == ring.interval.end)
+}
+
 @Test(arguments: [30.0, 120, 600])
 func restRingRedrawsOnEveryTickOfTheCountdown(duration: TimeInterval) {
     let dates = Set(redraws(ring(duration)))

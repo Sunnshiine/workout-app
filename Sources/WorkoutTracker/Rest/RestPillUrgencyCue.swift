@@ -13,6 +13,12 @@ struct RestPillUrgencyCue: Equatable, Sendable {
         remainingSeconds <= 5
     }
 
+    /// The ring has no arc once the countdown reads zero. Without this, the last step drawn before the
+    /// rest's end stays on screen as a dot, its round caps with almost no arc between them.
+    var showsRingArc: Bool {
+        remainingSeconds > 0
+    }
+
     var shouldBreathe: Bool {
         isActive && !reduceMotion
     }

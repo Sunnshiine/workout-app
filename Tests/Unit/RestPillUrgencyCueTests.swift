@@ -29,3 +29,10 @@ import Testing
     #expect(cue.breathScale == 1)
     #expect(cue.accentIntensity == 0)
 }
+
+@Test func restPillUrgencyCueShowsTheRingsArcUntilTheCountdownReadsZero() {
+    #expect(RestPillUrgencyCue(remaining: 120, reduceMotion: false).showsRingArc)
+    #expect(RestPillUrgencyCue(remaining: 0.001, reduceMotion: false).showsRingArc)
+    #expect(!RestPillUrgencyCue(remaining: 0, reduceMotion: false).showsRingArc)
+    #expect(!RestPillUrgencyCue(remaining: -5, reduceMotion: true).showsRingArc)
+}

@@ -3,7 +3,8 @@ import SwiftUI
 /// When the rest pill's ring redraws. A frame costs far more than the arc it moves, so the ring steps
 /// only as often as its tip needs to move at most one device pixel a step. The steps divide each second
 /// evenly from the rest's start, so one of them always lands on the countdown's tick and shares its
-/// frame. The last step is the rest's end, where the ring stops redrawing.
+/// frame. The last entry is the rest's end, where the redraws stop. `TimelineView` does not draw that
+/// entry, so the countdown's own tick at zero takes the arc away (`RestPillUrgencyCue.showsRingArc`).
 struct RestRingSchedule: TimelineSchedule, Equatable {
     /// The display's own rate, which only a rest too short to choose in Settings would reach.
     private static let maximumStepsPerSecond = 60.0

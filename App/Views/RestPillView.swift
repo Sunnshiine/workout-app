@@ -101,11 +101,13 @@ struct RestPillView: View {
         ZStack {
             Circle()
                 .strokeBorder(palette.futureStroke.opacity(0.55), lineWidth: Self.ringLineWidth)
-            if let visualBaselineDate {
-                arc(interval, at: visualBaselineDate, cue: cue)
-            } else {
-                TimelineView(ringSchedule(for: interval)) { context in
-                    arc(interval, at: context.date, cue: cue)
+            if cue.showsRingArc {
+                if let visualBaselineDate {
+                    arc(interval, at: visualBaselineDate, cue: cue)
+                } else {
+                    TimelineView(ringSchedule(for: interval)) { context in
+                        arc(interval, at: context.date, cue: cue)
+                    }
                 }
             }
         }
