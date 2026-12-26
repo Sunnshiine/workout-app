@@ -7,12 +7,13 @@ Usage: scripts/flake-hunt.sh [--repetitions N] [--load N] [FILTER]
 Repeats every `swift test` test (or those matching FILTER) until one fails, up to N repetitions
 each (default 200), while N busy-loop processes (default three per core) hold the CPU. Timing
 races that pass on a quiet machine fail here within a few hundred repetitions.
-Starts the busy loops and the test process each in its own process group and records them as run
-WORKOUT_RUN (default flake-hunt-<pid>), so scripts/reap.sh <run> ends this hunt's processes and their
-children and no other's, even after a kill -9 of this script.
+Runs the hunt, each busy loop and the test process in process groups of their own and records them as
+run WORKOUT_RUN (default flake-hunt-<pid>), so scripts/reap.sh <run> ends this hunt's processes and
+their children and no other's. A kill -9 of this script, or of its process group, ends them the same
+way within a second or two, whether the hunt was queued, building or testing.
 Holds one of the host's build slots (scripts/build-slot.sh) from the build to the last repetition, so a
 long hunt leaves the rest of the host one slot fewer until it ends. The busy loops start inside it.
-Exits 0 when every repetition passed, 1 when a test failed or the busy loops could not be recorded
+Exits 0 when every repetition passed, 1 when a test failed or its processes could not be recorded
 (it ends them first), 2 on a usage error or a WORKOUT_RUN that is not a run name (scripts/reap.sh),
 65 when the build failed or no test ran, 75 when no slot came free or free disk stays under
 WORKOUT_DISK_FLOOR (scripts/build-slot.sh).
@@ -47,32 +48,48 @@ if [ -z "${FLAKE_HUNT_LOG:-}" ]; then
   mkdir -p "$(dirname "$log")"
   echo "log: $log"
   . "$repo/scripts/sim-lock.sh"
-  . "$repo/scripts/same-process.sh"
-  slot_job= slot_job_stamp=
-  stop_slot_job() {
-    [ -n "$slot_job" ] || return 0
-    # A signal can land between the launch and its stamp read.
-    signal_same TERM "$slot_job" "${slot_job_stamp:-$(proc_stamp "$slot_job")}" || true
-    wait "$slot_job" 2>/dev/null || true
+  job= watcher=
+  end_hunt() {
+    [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
+    "$repo/scripts/reap.sh" "$run" >/dev/null 2>&1 || [ -z "$job" ] || kill -- "-$job" 2>/dev/null || true
+    [ -n "$job" ] || return 0
+    for _ in $(seq 50); do kill -0 -- "-$job" 2>/dev/null || break; sleep 0.1; done
   }
-  trap stop_slot_job EXIT
+  trap end_hunt EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
-  slot_stoppable=1
+  set -m
+  # A SIGKILL runs no trap, so this process, in a group of its own, reaps the run once its parent dies.
+  # It reads its parent's pid rather than ps, which shows a killed script nobody waited on as alive.
+  python3 -I -S -c 'import os, sys, time
+while os.getppid() == int(sys.argv[1]): time.sleep(0.5)
+os.execv(sys.argv[2], sys.argv[2:])' "$$" "$repo/scripts/reap.sh" "$run" </dev/null >/dev/null 2>&1 6>&- &
+  watcher=$!
+  with_build_slot --unmetered env FLAKE_HUNT_LOG="$log" WORKOUT_RUN="$run" "$repo/scripts/flake-hunt.sh" ${args[@]+"${args[@]}"} </dev/null &
+  job=$!
+  set +m
+  # A hunt that has already given up, as for a full disk, leaves nothing to record.
+  "$repo/scripts/reap.sh" --record "$run" "$job" 2>/dev/null || ! kill -0 "$job" 2>/dev/null ||
+    "$repo/scripts/reap.sh" --record "$run" "$job" || exit 1
   rc=0
-  with_build_slot env FLAKE_HUNT_LOG="$log" WORKOUT_RUN="$run" "$repo/scripts/flake-hunt.sh" ${args[@]+"${args[@]}"} </dev/null || rc=$?
+  wait "$job" || rc=$?
+  job=
   exit "$rc"
 fi
 log=$FLAKE_HUNT_LOG run=$WORKOUT_RUN
 unset FLAKE_HUNT_LOG
 
-build=
-trap '[ -z "$build" ] || kill -- "-$build" 2>/dev/null || true; "$repo/scripts/reap.sh" "$run" >/dev/null 2>&1 || true' EXIT
+build= tests= hogs=()
+# Ends its children by their groups and leaves the run's pidfile, which also names this script's own
+# group, to the script that started it. hostgate passes on a SIGTERM the group already got, so a second
+# one must not cut this short.
+trap 'trap "" TERM; for child in $build $tests ${hogs[@]+"${hogs[@]}"}; do kill -- "-$child" 2>/dev/null || true; done' EXIT
 set -m
 "$repo/scripts/build-slot.sh" --as flake-hunt.sh --log "$log" swift build --build-tests </dev/null &
 build=$!
 set +m
+"$repo/scripts/reap.sh" --record "$run" "$build" 2>/dev/null || true
 wait "$build" || {
   build=
   # Without a log the build never started: the host stayed busy (75), which is no build failure.
@@ -81,18 +98,13 @@ wait "$build" || {
 build=
 
 echo "run: $run ($repo/scripts/reap.sh $run ends its processes)"
-hogs=()
 set -m
 for (( i = 0; i < load; i++ )); do
   yes >/dev/null &
   hogs+=($!)
 done
 set +m
-[ ${#hogs[@]} = 0 ] || "$repo/scripts/reap.sh" --record "$run" "${hogs[@]}" || {
-  # Nothing recorded them, so the EXIT trap's reap cannot find them.
-  kill "${hogs[@]}" 2>/dev/null || true
-  exit 1
-}
+[ ${#hogs[@]} = 0 ] || "$repo/scripts/reap.sh" --record "$run" "${hogs[@]}" || exit 1
 
 rm -f "${log%.log}-swift-testing.xml"
 set +e -m
@@ -105,6 +117,7 @@ set +m
 "$repo/scripts/reap.sh" --record "$run" "$tests" 2>/dev/null || true
 wait "$tests"
 rc=$?
+tests=
 set -e
 # Swift Testing counts its tests in a -swift-testing sibling of the xunit path. XCTest writes that
 # path only under --parallel, so its count is the log's Executed line, which the summary awk reads.

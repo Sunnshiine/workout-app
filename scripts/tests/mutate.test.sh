@@ -1,5 +1,6 @@
 #!/bin/bash
 # shellcheck disable=SC2016  # stub and expected text hold literal $
+# script-tests: serial, because it times mutants against limits and budgets.
 set -uo pipefail
 
 # shellcheck source=scripts/tests/mutate-harness.sh
@@ -115,10 +116,14 @@ expect "after a SIGKILL to mutate.sh alone, the next run ends the test it left i
     "$alive_before $status $(if kill -0 "$hung" 2>/dev/null; then echo "still runs"; else echo gone; fi)" "running 0 gone"
 
 : >"$FAKE_HOSTGATE_LOG"
+rm -f "$WORKOUT_DEV_USAGE_DIR/commands.tsv"
 mutate --filter GateTests Sources/Gate/Gate.swift '2s/>= 3/> 3/'
 expect "the baseline, a mutant and the recheck take one slot each, which the build and its tests share" \
     "$(sed -E 's/^label=([^ ]*) wait=[^ ]* (nested=[^ ]*) .*/\1 \2/' "$FAKE_HOSTGATE_LOG" | sort | uniq -c | sed 's/^ *//')" \
     "3 workout-app:mutate.sh nested=no"
+expect "each check meters its build and its tests once, under their own names" \
+    "$(sed 1d "$WORKOUT_DEV_USAGE_DIR/commands.tsv" | cut -f3,4 | tr '\t\n' ' ,')" \
+    "swift build 0,swift test 0,swift build 0,swift test 1,swift build 0,swift test 0,"
 
 sed -i '' 's/took > 120 ? 5 \* took : 120/took > 1 ? 5 * took : 1/' "$repo/scripts/mutate.sh"
 FAKE_HOSTGATE_QUEUE=4 mutate --filter GateTests Sources/Gate/Gate.swift '5s/10/HANG/'
@@ -162,6 +167,14 @@ mutate --budget 3 Sources/Gate/Gate.swift '4s/"gate"/"door"/'
 expect "a baseline that outlasts --budget exits 2 and prints no mutant row" "$status $(grep -c 'gate"/"door' <<<"$out") $(grep budget <<<"$err")" \
     "2 0   the baseline outlasted --budget 3"
 git -C "$repo" checkout -q -- Sources/Gate/Gate.swift
+
+FAKE_HOSTGATE_QUEUE=12 mutate --budget 10 Sources/Gate/Gate.swift '4s/"gate"/"door"/' '5s/10/11/'
+expect "a wait for a slot does not shorten the check that waited, and uses up --budget for the mutants after it" "$status
+$(sed 1d <<<"$out")" '1
+baseline: passed 3 tests (swift test)
+not run      Sources/Gate/Gate.swift:4  sed      4s/"gate"/"door"/  time budget
+not run      Sources/Gate/Gate.swift:5  sed      5s/10/11/          time budget
+0 mutants; 2 not run (time budget)'
 
 mutate --budget 2m Sources/Gate/Gate.swift '5s/10/11/'
 expect "--budget refuses anything but whole seconds" "$status $err" "2 --budget takes whole seconds above 0, not '2m'"

@@ -51,7 +51,20 @@ fi
 [ -z "${FAKE_HOSTGATE_SAY:-}" ] || echo "$FAKE_HOSTGATE_SAY" >&2
 [ $nested = no ] || exec "$@"
 [ -z "${FAKE_HOSTGATE_QUEUE:-}" ] || sleep "$FAKE_HOSTGATE_QUEUE"
-# The real one starts CMD with every fd above 2 closed, so CMD inherits no lock its caller holds. The
-# fds close on a line of their own: on the exec of CMD, macOS's sh would pass CMD its saved copies.
-exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
-HOSTGATE_SLOT=1 exec "$@"
+# Like the real one, it stays CMD's parent, passes signals on, and starts CMD with every fd above 2 closed.
+# So CMD inherits no lock its caller holds, while this process keeps that lock until CMD ends.
+HOSTGATE_SLOT=1 exec python3 -I -S -c 'import signal, subprocess, sys
+child, early = None, []
+def forward(signum, _):
+    child.send_signal(signum) if child else early.append(signum)
+for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+    signal.signal(signum, forward)
+try:
+    child = subprocess.Popen(sys.argv[1:])
+except OSError as e:
+    print("fake hostgate: %s" % e, file=sys.stderr)
+    sys.exit(126 if isinstance(e, PermissionError) else 127)
+for signum in early:
+    child.send_signal(signum)
+status = child.wait()
+sys.exit(128 - status if status < 0 else status)' "$@"

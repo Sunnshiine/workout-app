@@ -3,7 +3,7 @@ set -euo pipefail
 
 help() {
   cat <<'EOF_HELP'
-Usage: scripts/build-slot.sh [--as SCRIPT] [--log FILE] <command> [arg...]
+Usage: scripts/build-slot.sh [--as SCRIPT] [--unmetered] [--log FILE] <command> [arg...]
 Runs a heavy build or test command in one of hostgate's host-wide slots, which every repo on this Mac
 shares, as in scripts/build-slot.sh swift test. hostgate labels the slot workout-app:SCRIPT
 (default build-slot.sh); the repo's scripts pass their own name. --log sends the command's stdout
@@ -18,6 +18,7 @@ the install command and runs the command with no slot; when hostgate is older th
 scripts/hostgate-version, it says so and uses it.
 Otherwise exits with the command's status.
 scripts/dev-usage.sh record meters the command, as "<command> <first arg>", into commands.tsv.
+--unmetered leaves that to a command that meters its own builds and tests.
 EOF_HELP
 }
 
@@ -25,10 +26,11 @@ case ${1:-} in
   -h|--help) help; exit 0 ;;
   '') help >&2; exit 2 ;;
 esac
-slot_label= sim= log=()
+slot_label= sim= log=() unmetered=
 while [ $# -gt 0 ]; do
   case $1 in
     --as) [ $# -ge 2 ] || { help >&2; exit 2; }; slot_label=$2; shift 2 ;;
+    --unmetered) unmetered=--unmetered; shift ;;
     --log) [ $# -ge 2 ] || { help >&2; exit 2; }; log=(--log "$2"); shift 2 ;;
     *) break ;;
   esac
@@ -36,4 +38,4 @@ done
 [ $# -gt 0 ] || { help >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/sim-lock.sh"
-with_build_slot ${log[@]+"${log[@]}"} "$@"
+with_build_slot $unmetered ${log[@]+"${log[@]}"} "$@"

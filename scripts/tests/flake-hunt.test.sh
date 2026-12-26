@@ -221,23 +221,25 @@ hold() {
     local pidfile
     for _ in $(seq 1 100); do
         pidfile=$(echo "$WORKOUT_RUN_DIR"/*/"$1.pids")
-        [ -s "$root/holding" ] && [ "$(wc -l <"$pidfile" 2>/dev/null)" -eq 3 ] && break
+        [ -s "$root/holding" ] && [ "$(wc -l <"$pidfile" 2>/dev/null)" -eq 5 ] && break
         sleep 0.1
     done
-    recorded=$(cut -f1 "$pidfile" 2>/dev/null | tr '\n' ' ')
+    # The build has ended by now, so its row is left out.
+    recorded=$(cut -f1 "$pidfile" 2>/dev/null | sed 2d | tr '\n' ' ')
     child=$(cat "$root/holding" 2>/dev/null)
 }
 hold hunt-a
-kill -9 "$hunt"; wait "$hunt" 2>/dev/null
 # shellcheck disable=SC2086
-if [ "$(sed -n 2p "$root/out")" = "run: hunt-a ($repo/scripts/reap.sh hunt-a ends its processes)" ] && [ "$(alive $recorded $child)" = 4 ]; then
-    ok "a hunt names its run and records its two busy loops and its test process, which outlive a kill -9 of the hunt"
+if [ "$(sed -n 2p "$root/out")" = "run: hunt-a ($repo/scripts/reap.sh hunt-a ends its processes)" ] && [ "$(alive $recorded $child)" = 5 ]; then
+    ok "a hunt names its run and records itself, its two busy loops and its test process"
 else
     bad "a hunt names its run and records its processes: $(cat "$root/out") recorded=$recorded child=$child alive=$(alive $recorded $child)"
 fi
 "$repo/scripts/reap.sh" hunt-a >/dev/null
 # shellcheck disable=SC2086
-if [ "$(settled $recorded $child)" = 0 ]; then ok "scripts/reap.sh <run> then ends all three and the test process's child"; else bad "reap left $(alive $recorded $child) of: $recorded $child"; fi
+if [ "$(settled $recorded $child)" = 0 ]; then ok "scripts/reap.sh <run> then ends all four and the test process's child"; else bad "reap left $(alive $recorded $child) of: $recorded $child"; fi
+
+wait "$hunt" 2>/dev/null
 
 hold hunt-b
 kill -TERM "$hunt"; wait "$hunt" 2>/dev/null
@@ -292,5 +294,47 @@ building() { [ -s "$STUB_BUILD_HOLD" ]; }
 term_when building
 unset STUB_BUILD_HOLD
 expect "a SIGTERM during the build ends the build" "$status $(settled "$(cat "$root/building")")" "143 0"
+
+expect "a hunt meters its build and its tests once each, under their own names" \
+    "$(rm -f "$WORKOUT_DEV_USAGE_DIR/commands.tsv"
+    STUB_LOG=$root/swift.log STUB_RC=0 STUB_TESTS=1 PATH="$root/bin:$PATH" \
+        "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err"
+    sed 1d "$WORKOUT_DEV_USAGE_DIR/commands.tsv" | cut -f3,4 | tr '\t\n' ' ,')" "swift build 0,swift test 0,"
+
+# Starts a hunt that leads its own process group, SIGKILLs that pid or group once "$@" holds, and sets
+# left to the processes of the hunt still running 7 s later, past the queue's 5 s, and calls to what it
+# asked swift for.
+kill_when() {
+    local how=$1
+    shift
+    rm -f "$root/holding" "$root/building" "$root/swift-ran"
+    : >"$FAKE_HOSTGATE_LOG"
+    set -m
+    STUB_LOG=$root/swift.log STUB_RC=0 PATH="$root/logged-bin:$root/bin:$PATH" \
+        "$repo/scripts/flake-hunt.sh" --load 2 --repetitions 1 >"$root/out" 2>"$root/err" &
+    hunt=$!
+    set +m
+    for _ in $(seq 1 100); do "$@" && break; sleep 0.1; done
+    sleep 0.5
+    if [ "$how" = group ]; then kill -KILL -- "-$hunt"; else kill -KILL "$hunt"; fi
+    wait "$hunt" 2>/dev/null
+    sleep 7
+    left=$(pgrep -f "$root/" | grep -vx $$ | wc -l | tr -d ' ')
+    calls=$(cat "$root/swift-ran" 2>/dev/null | tr '\n' ' ')
+    pkill -KILL -f "$root/" 2>/dev/null
+}
+mkdir -p "$root/logged-bin"
+printf '#!/bin/sh\necho "$1" >>"%s/swift-ran"\nexec "%s/bin/swift" "$@"\n' "$root" "$root" >"$root/logged-bin/swift"
+chmod +x "$root/logged-bin/swift"
+testing() { [ -s "$root/holding" ]; }
+for how in pid group; do
+    FAKE_HOSTGATE_QUEUE=5 kill_when $how queued
+    expect "a SIGKILL of a queued hunt's $how leaves nothing running and builds nothing" \
+        "$(wc -l <"$FAKE_HOSTGATE_LOG" | tr -d ' ') $left ${calls:-none}" "1 0 none"
+    STUB_BUILD_HOLD=$root/building kill_when $how eval '[ -s "$root/building" ]'
+    expect "a SIGKILL of a building hunt's $how ends the build and starts no busy loop or test" "$left $calls" "0 build "
+    STUB_HOLD=$root/holding kill_when $how testing
+    expect "a SIGKILL of a testing hunt's $how ends its busy loops and tests" "$left $calls" "0 build test "
+done
 printf '\npassed %s, failed %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
