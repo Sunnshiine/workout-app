@@ -49,16 +49,19 @@ if [ -z "${FLAKE_HUNT_LOG:-}" ]; then
   echo "log: $log"
   . "$repo/scripts/sim-lock.sh"
   job= watcher=
+  # hostgate passes on a signal the group already got, and a second one would end this function early. So
+  # it ignores them, and the watcher outlives the reap in case one lands before it does.
   end_hunt() {
-    [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
+    trap '' INT TERM HUP
     "$repo/scripts/reap.sh" "$run" >/dev/null 2>&1 || [ -z "$job" ] || kill -- "-$job" 2>/dev/null || true
+    [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
     [ -n "$job" ] || return 0
     for _ in $(seq 50); do kill -0 -- "-$job" 2>/dev/null || break; sleep 0.1; done
   }
   trap end_hunt EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
+  trap 'trap "" INT TERM HUP; exit 130' INT
+  trap 'trap "" INT TERM HUP; exit 143' TERM
+  trap 'trap "" INT TERM HUP; exit 129' HUP
   set -m
   # A SIGKILL runs no trap, so this process, in a group of its own, reaps the run once its parent dies.
   # It reads its parent's pid rather than ps, which shows a killed script nobody waited on as alive.

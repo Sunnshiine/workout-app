@@ -79,6 +79,20 @@ STUB_HOLD=$root/holding kill_when pid true
 expect "a SIGKILL before the hunt is recorded leaves nothing running" "$left $(grep -c test <<<"$calls")" "0 0"
 FAKE_HOSTGATE_QUEUE=20 kill_when pid true
 expect "a SIGKILL before a queued hunt is recorded takes it out of the queue" "$left ${calls:-none}" "0 none"
+
+# hostgate also passes on a signal the starting script's group already got, so that script and the
+# reap.sh it runs to end the hunt can each get a second one.
+cat >"$repo/scripts/reap.sh" <<'STUB'
+#!/bin/bash
+if [ $# = 1 ] && [ "$PPID" -gt 1 ]; then kill -TERM "$PPID"; kill -TERM $$; fi
+exec "${0%/*}/real-reap.sh" "$@"
+STUB
+rm -f "$root/building"
+export STUB_BUILD_HOLD=$root/building
+term_when building
+unset STUB_BUILD_HOLD
+expect "a second SIGTERM while the hunt ends its processes still ends the build" \
+    "$status $(wc -l <"$root/building" | tr -d ' ') $(settled "$(cat "$root/building")")" "143 1 0"
 mv "$repo/scripts/real-reap.sh" "$repo/scripts/reap.sh"
 
 # hostgate passes on a SIGTERM that the hunt's group already got, so the hunt inside the slot gets two.
