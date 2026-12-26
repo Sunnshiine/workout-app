@@ -101,7 +101,7 @@ for byte. The Swift objects differ, and in the 23 we compared by section (Jinja 
   `AGENTS.md` passes them for that reason. Xcode does not.
 - CI is unchanged. It caches every target with no maps and pins its paths under `runner.temp`.
 - Deleting the CAS costs one cold build, and the next build in each existing DerivedData recompiles too:
-  21 CPU s with no edit, 206 with an app edit, in one run each. Concurrent builds share it safely.
+  21 CPU s with no edit, 206 with an app edit, in one run each without #1266's settings. Concurrent builds share it safely.
 - A truncated CAS file can fail every build that uses the cache, until the cache is deleted or
   `WORKOUT_COMPILE_CACHE=0` is set. A damaged index says `CAS error ... cache poisoned`, and a damaged data
   file `CAS operation failed: not a compile job result`. Builds killed partway or stopped by a full disk

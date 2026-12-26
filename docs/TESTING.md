@@ -122,9 +122,10 @@ Local simulator builds share one compilation cache for the Swift package targets
 worktree's first build then replays the packages, about 32 of its 361 CPU seconds, and an
 edit that adds a member costs a median 39 instead of 31. The app and test
 targets stay uncached. `grep -c '^Cache hit' .build/test-sim/<stamp>-build.log` counts what a build
-replayed, and `WORKOUT_COMPILE_CACHE=0` builds without the cache. When builds print
-`cache poisoned` or `CAS operation failed`, a file in the cache is damaged. Build with `WORKOUT_COMPILE_CACHE=0` until
-no other build is running, then delete the cache directory.
+replayed, and `WORKOUT_COMPILE_CACHE=0` builds without the cache. When builds fail with
+`CAS error ... cache poisoned` or `CAS operation failed`, a file in the cache is damaged. Build with
+`WORKOUT_COMPILE_CACHE=0` until no other build is running, then delete the cache directory. A build that
+succeeds can print `cache poisoned` too, as two builds filling an empty cache at once do. Leave the cache then.
 
 `scripts/lean-build.sh` holds two build settings that `test-sim.sh`, `verify.sh`, `check-each-commit.sh`,
 and the `build-for-testing` line in `AGENTS.md` share. The project's own targets write no index store,
