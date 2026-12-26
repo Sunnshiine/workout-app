@@ -4,18 +4,6 @@ import Testing
 
 @testable import WorkoutTracker
 
-/// Pending in a context, this makes its `save()` throw until it is given a part.
-@Model
-final class UnsavableModel {
-    @Relationship(minimumModelCount: 1, maximumModelCount: 4) var parts: [UnsavableModelPart] = []
-    init() {}
-}
-
-@Model
-final class UnsavableModelPart {
-    init() {}
-}
-
 /// The store changes its snapshot in memory, one entry at a time. These hold that snapshot equal to
 /// one built from every stored row, whatever order the writes came in.
 @MainActor
@@ -25,7 +13,7 @@ final class UnsavableModelPart {
     ]
     /// Names no entry holds, for the second tier, the third, and no match.
     private static let unlogged: [ExerciseName] = ["5:1:0 Bench Press", "Bench Pres", "4:0:0 Hack Squats", "Leg Press", "Deadlift"]
-    private static let sessions = ["Block 26", "Block 27"].flatMap { tab in
+    static let sessions = ["Block 26", "Block 27"].flatMap { tab in
         (1...3).map { SessionCoordinate(blockTab: tab, address: SessionAddress(week: 1, day: $0)) }
     }
     private static let dates = [Date.distantPast, day(100), day(200), day(300)]
@@ -124,8 +112,11 @@ final class UnsavableModelPart {
 
     /// The work an ingest does, seen from outside: a row of another Exercise that only a read of the
     /// whole table could find stays unread.
-    @Test func anIngestReadsNoRowItDoesNotChange() throws {
-        let container = try inMemoryContainer()
+    @Test(arguments: [false, true])
+    func anIngestReadsNoRowItDoesNotChange(onDisk: Bool) throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try onDisk ? self.container(in: directory) : inMemoryContainer()
         let store = LastPerformedLookupStore(context: container.mainContext)
         container.mainContext.insert(entry("Deadlift", "405x3@8", on: Self.day(100), in: "Block 26 · W1 D1"))
         try container.mainContext.save()
@@ -174,38 +165,6 @@ final class UnsavableModelPart {
         #expect(try notifications { try store.retract(enteredName: "Squat", source: "Block 27 · W1 D1") } == 0)
         #expect(try notifications { try store.retract(enteredName: "Squat", source: "Block 26 · W1 D1") } == 1)
         withExtendedLifetime(container) {}
-    }
-
-    /// What a refused save left pending can still land with a later save, or a rollback can drop it.
-    @Test(arguments: ["ingest", "edit", "retract"], [true, false])
-    func aRefusedSaveLeavesTheSnapshotAndTheNextOneCatchesUp(refused: String, rollsBack: Bool) throws {
-        let container = try ModelContainer(
-            for: LastPerformedEntry.self,
-            UnsavableModel.self,
-            configurations: ModelConfiguration("refused-\(UUID().uuidString)", isStoredInMemoryOnly: true)
-        )
-        let context = container.mainContext
-        let store = LastPerformedLookupStore(context: context)
-        try store.ingest([entry("Squat", "185x5@8", on: Self.day(100), in: "Block 26 · W1 D1")])
-        let before = store.snapshot
-
-        let unsavable = UnsavableModel()
-        context.insert(unsavable)
-        #expect(throws: (any Error).self) {
-            switch refused {
-            case "ingest": try store.ingest([entry("Row", "95x8@8", on: Self.day(200), in: "Block 26 · W1 D1")])
-            case "edit": try store.ingest([entry("Squat", "205x5@8", on: Self.day(200), in: "Block 26 · W1 D1")])
-            default: try store.retract(enteredName: "Squat", source: "Block 26 · W1 D1")
-            }
-        }
-        #expect(store.snapshot == before)
-        if rollsBack { context.rollback() } else { unsavable.parts = [UnsavableModelPart()] }
-
-        try store.ingest([entry("Deadlift", "405x3@8", on: Self.day(300), in: "Block 26 · W1 D1")])
-        try expectARebuild(store, over: container, excluding: Self.sessions[0], "after the refused \(refused), rolled back: \(rollsBack)")
-        #expect(store.snapshot.lookup(for: "Deadlift")?.resultText == "405x3@8")
-        let landed = ["ingest": "185x5@8", "edit": "205x5@8", "retract": nil][refused] ?? nil
-        #expect(store.snapshot.lookup(for: "Squat")?.resultText == (rollsBack ? "185x5@8" : landed))
     }
 
     /// The same equality through the paths the app writes by, on the one context they share.
@@ -290,9 +249,44 @@ final class UnsavableModelPart {
 }
 
 extension LastPerformedSnapshotRebuildTests {
-    private static func day(_ offset: Double) -> Date { Date(timeIntervalSinceReferenceDate: offset * 86_400) }
+    /// One save numbers its rows in an order of its own, so a batch this size shows whether the store
+    /// orders them as the next launch reads them.
+    @Test func aStoreOnDiskOrdersALargeBatchAsTheNextLaunchDoes() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let container = try self.container(in: directory)
+        let store = LastPerformedLookupStore(context: container.mainContext)
+        for batch in 1...3 {
+            try store.ingest((1...400).map { entry("Squat", "\($0)x5@8", on: .distantPast, in: "Block \(batch) · W1 D\($0)") })
+        }
 
-    private func entry(_ name: ExerciseName, _ resultText: String, on date: Date, in source: String) -> LastPerformedEntry {
+        let reopened = try self.container(in: directory)
+        let nextLaunch = LastPerformedLookupStore(context: reopened.mainContext)
+
+        #expect(nextLaunch.entryCount(baseName: "Squat") == 1_200)
+        #expect(store.snapshot == nextLaunch.snapshot)
+        #expect(store.snapshot.history(for: "Squat") == nextLaunch.snapshot.history(for: "Squat"))
+        withExtendedLifetime((container, reopened)) {}
+    }
+}
+
+extension LastPerformedSnapshotRebuildTests {
+    private func temporaryDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "rebuild-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func container(in directory: URL) throws -> ModelContainer {
+        try ModelContainer(
+            for: LastPerformedEntry.self,
+            configurations: ModelConfiguration(url: directory.appending(path: "store.sqlite"))
+        )
+    }
+
+    static func day(_ offset: Double) -> Date { Date(timeIntervalSinceReferenceDate: offset * 86_400) }
+
+    func entry(_ name: ExerciseName, _ resultText: String, on date: Date, in source: String) -> LastPerformedEntry {
         LastPerformedEntry(exerciseName: name, resultText: resultText, performedOn: date, source: source)
     }
 
@@ -313,13 +307,13 @@ extension LastPerformedSnapshotRebuildTests {
     }
 
     /// Every saved row, in the order a launch reads them.
-    private func rows(in container: ModelContainer) throws -> [LastPerformedOccurrence] {
+    func rows(in container: ModelContainer) throws -> [LastPerformedOccurrence] {
         try ModelContext(container).fetch(FetchDescriptor<LastPerformedEntry>()).map(\.occurrence)
     }
 
     /// Holds the store to a second store opened on the same rows, and both to the ladder, the sheet's
     /// order, and the exclusion read off the rows by plain scans.
-    private func expectARebuild(
+    func expectARebuild(
         _ store: LastPerformedLookupStore,
         over container: ModelContainer,
         excluding session: SessionCoordinate,

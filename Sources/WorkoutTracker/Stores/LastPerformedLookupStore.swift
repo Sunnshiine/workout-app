@@ -68,11 +68,10 @@ final class LastPerformedLookupStore: LastPerformedIndexing {
         publish(written)
     }
 
-    /// Number of stored entries whose Cadence-stripped base name matches exactly — the
-    /// coverage-fill counting unit (ADR-0012). `baseName` is already Cadence-stripped at
-    /// parse time, so this is a plain equality count. Coverage counts by base name (not
-    /// Movement level), which may over-fetch a tab Movement matching didn't need — accepted,
-    /// erring toward more data on device (#357).
+    /// Number of snapshot entries under this Base Name, the coverage-fill counting unit (ADR-0012).
+    /// An entry a refused save left pending counts once a later write lands it. Coverage counts by
+    /// base name (not Movement level), which may over-fetch a tab Movement matching didn't need —
+    /// accepted, erring toward more data on device (#357).
     func entryCount(baseName: String) -> Int { snapshot.entryCount(baseName: baseName) }
 
     func retract(enteredName: String, source: String) throws {
@@ -125,15 +124,17 @@ extension LastPerformedLookupStore {
         if !needsRebuild {
             guard let row = row(for: key) else { return nil }
             let id = rowIDs[row.order]
-            if let entry = firstEntry(where: #Predicate { $0.persistentModelID == id }) { return entry }
+            if let entry = entries(where: #Predicate { $0.persistentModelID == id }).first { return entry }
             needsRebuild = true
         }
         let (enteredName, source) = (key.name.entered, key.source)
-        return firstEntry(where: #Predicate { $0.enteredName == enteredName && $0.source == source })
+        // Among unsaved rows the predicate compares as Swift's `==` does, so it can match both spellings.
+        return entries(where: #Predicate { $0.enteredName == enteredName && $0.source == source })
+            .first { EntryKey(name: ExerciseName(entered: $0.enteredName), source: $0.source) == key }
     }
 
-    private func firstEntry(where predicate: Predicate<LastPerformedEntry>) -> LastPerformedEntry? {
-        try? context.fetch(FetchDescriptor(predicate: predicate)).first
+    private func entries(where predicate: Predicate<LastPerformedEntry>) -> [LastPerformedEntry] {
+        (try? context.fetch(FetchDescriptor(predicate: predicate))) ?? []
     }
 
     /// A refused save leaves its changes pending in the context, where a later save can still land
