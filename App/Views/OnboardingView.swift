@@ -136,6 +136,8 @@ struct OnboardingView: View {
             switch await GoogleAuth.signIn(presenting: vc) {
             case .signedIn:
                 withAnimation(stepAnimation) { settings.isSignedIn = true }
+            case .alreadySigningIn:
+                break
             case .canceled:
                 settings.isSignedIn = false
             case .failed:

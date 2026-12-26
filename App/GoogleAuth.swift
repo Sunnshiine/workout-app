@@ -9,13 +9,15 @@ enum GoogleAuth {
 
     enum SignInOutcome {
         case signedIn
+        /// An earlier tap's sign-in is still under way and will report for both.
+        case alreadySigningIn
         case canceled
         case failed
     }
 
     static func signIn(presenting vc: UIViewController) async -> SignInOutcome {
         guard let saved else { return .failed }
-        return await saved.signIn {
+        let outcome: SignInOutcome? = await saved.signIn {
             do {
                 try await GIDSignIn.sharedInstance.signIn(
                     withPresenting: vc,
@@ -29,6 +31,7 @@ enum GoogleAuth {
                 return .failed
             }
         }
+        return outcome ?? .alreadySigningIn
     }
 
     static func signOut() { GIDSignIn.sharedInstance.signOut() }

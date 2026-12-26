@@ -28,7 +28,7 @@ Preconditions:
 
 ## Gotchas
 
-- `Connect Google Sheet` opens real Google sign-in. Fixture mode cannot complete it, so the connect path is proof of the wall only. A launch that holds a saved sign-in opens on the stage before Google answers, which fixture mode cannot show either; `Tests/Unit/SavedSignInTests.swift` pins it.
+- `Connect Google Sheet` never reaches Google in fixture mode. It shows the `Couldn't sign in` alert, so the connect path is proof of the wall only. A launch that holds a saved sign-in opens on the stage before Google answers, which fixture mode cannot show either; `Tests/Unit/SavedSignInTests.swift` pins it.
 - The row label ends in the sheet's age, counted from today (`25y ago` until 2027). Read the live label from `verify.sh tree` and match all of it.
 - The stale Block is in the store on purpose. Seeing `Back Squat` after picking the sheet is the bug this path guards against.
 - `onboarding-url-field` reads its placeholder as its value until the athlete types, so an untouched field shows `Google Sheet URL` in both the label and the value column. Assert the typed URL, not an empty value.

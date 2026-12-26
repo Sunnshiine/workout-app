@@ -58,8 +58,10 @@ final class SavedSignIn {
         }
     }
 
-    /// Runs the athlete's own sign-in once no restore can answer in its place.
-    func signIn<Outcome>(_ present: () async -> Outcome) async -> Outcome {
+    /// Runs the athlete's own sign-in once no restore can answer in its place. Nil means one was
+    /// already under way, as when Connect is tapped again while it waits, and that one goes on alone.
+    func signIn<Outcome>(_ present: () async -> Outcome) async -> Outcome? {
+        guard !isSigningIn else { return nil }
         isSigningIn = true
         defer { isSigningIn = false }
         _ = await restoring?.value

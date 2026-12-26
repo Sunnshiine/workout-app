@@ -190,6 +190,33 @@ func signOutDuringARestoreIsNotUndoneByItsAnswer(answer: Result<[String], NSErro
     #expect(!launch.google.isRestored)
 }
 
+/// Google's SDK keeps one completion, so a second sign-in would leave the first waiting forever.
+@MainActor
+@Test func connectTappedAgainWhileARestoreHangsSignsInOnce() async throws {
+    let launch = try await Launch(ScriptedGoogle(holding: true, answering: [.failure(revoked)]))
+    let restore = try await launch.heldRestore()
+    var presented = 0
+    let taps = (1...3).map { tap in
+        let connect = Task {
+            await launch.saved.signIn {
+                presented += 1
+                return tap
+            }
+        }
+        return connect
+    }
+    await Task.yield()
+    #expect(presented == 0)
+
+    launch.google.held.release()
+    await restore.value
+    #expect(await taps[0].value == 1)
+    #expect(await taps[1].value == nil)
+    #expect(await taps[2].value == nil)
+    #expect(presented == 1)
+    #expect(await launch.saved.signIn { 4 } == 4, "Connect works again after a sign-in ends")
+}
+
 @MainActor
 @Test func theAthletesOwnSignInWaitsForTheRestoreAndKeepsOthersFromStarting() async throws {
     let launch = try await Launch(ScriptedGoogle(holding: true, answering: [.failure(revoked)]))
@@ -213,7 +240,7 @@ func signOutDuringARestoreIsNotUndoneByItsAnswer(answer: Result<[String], NSErro
     await #expect(throws: SheetsError.notAuthorized) { try await launch.saved.accessToken() }
     #expect(launch.google.restores == 1, "a restore now would take the sign-in's answer")
     sheetIsUp.release()
-    await signIn.value
+    _ = await signIn.value
 
     #expect(launch.settings.isSignedIn)
     #expect(try await launch.saved.accessToken() == "token")
