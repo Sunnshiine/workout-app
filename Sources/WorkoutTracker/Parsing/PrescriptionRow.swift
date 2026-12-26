@@ -1,5 +1,8 @@
 import Foundation
 
+private nonisolated(unsafe) let timesCellPattern = /(\d+)\s*[xX×]\s*\d.*/
+private nonisolated(unsafe) let timesCellRepsPattern = /\d+\s*[xX×]\s*(\d+(?:\s*[-–]\s*\d+)?)/
+
 /// What one row's Sets, Reps and Load cells say about the Sets it prescribes.
 struct PrescriptionRow: Sendable, Equatable {
     /// The most Sets one Prescription Line can prescribe. A larger count is a typo, and is read like
@@ -34,14 +37,14 @@ struct PrescriptionRow: Sendable, Equatable {
     var lineSetCount: Int? {
         if let setsCellCount { return setsCellCount }
         guard isDrop else { return nil }
-        return timesCount ?? repsCell.wholeMatch(of: /(\d+)\s*[xX×]\s*\d.*/).flatMap { Self.capped(Int($0.1)) } ?? 1
+        return timesCount ?? repsCell.wholeMatch(of: timesCellPattern).flatMap { Self.capped(Int($0.1)) } ?? 1
     }
 
     /// The Reps an added Drop line prescribes: `8` of `2 x 8`, whose count the Line already took.
     /// `2x30s` and a row the app read before stay as written.
     static func repsOfAnAddedDrop(_ cell: String) -> String {
         guard cell.contains(where: { "xX×".contains($0) }) else { return cell }
-        return cell.trimmed.wholeMatch(of: /\d+\s*[xX×]\s*(\d+(?:\s*[-–]\s*\d+)?)/).map { String($0.1) } ?? cell
+        return cell.trimmed.wholeMatch(of: timesCellRepsPattern).map { String($0.1) } ?? cell
     }
 
     /// `x2` in the Sets cell.

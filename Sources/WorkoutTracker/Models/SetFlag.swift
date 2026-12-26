@@ -1,5 +1,7 @@
 import Foundation
 
+private nonisolated(unsafe) let setFlagLinePattern = /Set ([1-9][0-9]*) · (\w+)(?:: (.+))?/
+
 public enum SetFlagKind: String, Codable, CaseIterable, Sendable {
     case pain, technique, swapped, other
 
@@ -46,7 +48,7 @@ struct SetFlagLine: Equatable, Sendable {
     /// Nil for any line that is not this sentence, which leaves a coach's own words alone.
     init?(parsing line: String) {
         guard
-            let match = line.trimmed.wholeMatch(of: /Set ([1-9][0-9]*) · (\w+)(?:: (.+))?/),
+            let match = line.trimmed.wholeMatch(of: setFlagLinePattern),
             let number = Int(match.1),
             let kind = SetFlagKind.allCases.first(where: { $0.label == match.2 }),
             let flag = SetFlag(kind: kind, text: match.3.map(String.init))
