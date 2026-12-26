@@ -220,6 +220,23 @@ private final class HeldTabsClient: SheetsClient {
     #expect(await tabsRead(by: next, grids: [:], container: container) == [])
 }
 
+/// As when the CLI prints a sync's result and exits. A fetch on a context whose container is gone
+/// traps, so without the fill's hold on it this ends the test process.
+@MainActor
+@Test func aFillThatOutlivesItsApplicationStillHasAStore() async throws {
+    let titles = ["Block 26", "Block 27"]
+    let client = HistoryFillStubClient(titles: titles, grids: ["Block 26": squatGrid("245x5@8")])
+    let fill = try {
+        let container = try makeHistoryFillContainer()
+        return withExtendedLifetime(container) {
+            let context = container.mainContext
+            return makeHistoryFill(client: client, context: context, index: LastPerformedLookupStore(context: context))
+        }
+    }()
+
+    #expect(await fill.run(squatRequest(titles: titles)) == .tabsExhausted(tabsIngested: 1))
+}
+
 // MARK: - Two spreadsheets
 
 /// An entry's `source` names no spreadsheet, so the second one's Block 26 lands on the first's.

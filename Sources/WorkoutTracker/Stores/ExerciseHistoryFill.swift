@@ -65,6 +65,9 @@ final class ExerciseHistoryFill {
 
     private let client: any SheetsClient
     private let context: ModelContext
+    /// A sync never waits for the run it starts, so a run can outlast the application that built it,
+    /// as when the CLI exits. A fetch traps once the context's container is gone.
+    private let container: ModelContainer
     private let index: any LastPerformedIndexing
     private let backoff: SheetsBackoff
     /// The priority each tab's scan runs at off the main actor. The app keeps `.background`, so the
@@ -84,6 +87,7 @@ final class ExerciseHistoryFill {
     ) {
         self.client = client
         self.context = context
+        container = context.container
         self.index = index
         self.backoff = backoff
         self.scanPriority = scanPriority
