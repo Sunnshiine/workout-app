@@ -4,25 +4,20 @@ import Testing
 @testable import WorkoutTracker
 
 @Test func restPillPresentationNamesTheRestKindInTheVoiceOverLabel() {
-    let presentation = RestPillPresentation(kind: .superset, remaining: 83, duration: 150)
+    let presentation = RestPillPresentation(kind: .superset, remaining: 83)
 
     #expect(presentation.countdownText == "1:23")
     #expect(presentation.accessibilityLabel == "Superset rest, 1 minute 23 seconds remaining")
 }
 
-@Test func restPillPresentationUsesSecondTickDigitsAndContinuousProgress() {
-    let atWholeSecond = RestPillPresentation(kind: .standard, remaining: 60, duration: 120)
-    let insideSameDisplayedSecond = RestPillPresentation(kind: .standard, remaining: 59.5, duration: 120)
-
-    #expect(atWholeSecond.countdownText == "1:00")
-    #expect(insideSameDisplayedSecond.countdownText == "1:00")
-    #expect(insideSameDisplayedSecond.progressFraction < atWholeSecond.progressFraction)
-    #expect(insideSameDisplayedSecond.progressFraction > 0)
+@Test func restPillPresentationHoldsItsDigitsForTheWholeSecond() {
+    #expect(RestPillPresentation(kind: .standard, remaining: 60).countdownText == "1:00")
+    #expect(RestPillPresentation(kind: .standard, remaining: 59.5).countdownText == "1:00")
 }
 
 @Test func restPillPresentationSpeaksEveryPluralizationOfTheRemainingDuration() {
     func label(remaining: TimeInterval) -> String {
-        RestPillPresentation(kind: .standard, remaining: remaining, duration: 300).accessibilityLabel
+        RestPillPresentation(kind: .standard, remaining: remaining).accessibilityLabel
     }
 
     #expect(label(remaining: 0) == "Rest, 0 seconds remaining")
@@ -34,11 +29,6 @@ import Testing
     #expect(label(remaining: 2) == "Rest, 2 seconds remaining")
 }
 
-@Test func restPillPresentationHandlesExpiredAndInvalidDurations() {
-    let expired = RestPillPresentation(kind: .standard, remaining: -1, duration: 120)
-    let invalidDuration = RestPillPresentation(kind: .standard, remaining: 30, duration: 0)
-
-    #expect(expired.countdownText == "0:00")
-    #expect(expired.progressFraction == 0)
-    #expect(invalidDuration.progressFraction == 0)
+@Test func restPillPresentationOfAnExpiredRestReadsZero() {
+    #expect(RestPillPresentation(kind: .standard, remaining: -1).countdownText == "0:00")
 }

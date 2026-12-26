@@ -103,21 +103,22 @@ private func startedTimer(duration: TimeInterval, at start: Date) -> (RestTimer,
 }
 
 @MainActor
-@Test func restPillTicksOnTheIntervalsWholeSecondsReadTheExactSecond() {
+@Test func restPillTicksOnTheIntervalsWholeSecondsReadTheExactSecond() throws {
     let startWithFractionalSecond = Date(timeIntervalSinceReferenceDate: 813_000_000.123_456)
     let (timer, _) = startedTimer(duration: 100, at: startWithFractionalSecond)
     _ = timer.dueHapticEvents(at: startWithFractionalSecond, sceneActive: true)
 
     var ticks: [String] = []
+    let interval = try #require(timer.interval)
     for second in 1...100 {
         let tick = startWithFractionalSecond.addingTimeInterval(TimeInterval(second))
         let remaining = timer.remaining(at: tick)
-        let presentation = RestPillPresentation(kind: .standard, remaining: remaining, duration: 100)
+        let presentation = RestPillPresentation(kind: .standard, remaining: remaining)
         let finalFive = RestPillUrgencyCue(remaining: remaining, reduceMotion: false).isActive
         let haptics = timer.dueHapticEvents(at: tick, sceneActive: true).map { "\($0.kind)" }
         guard second >= 94 else { continue }
         ticks.append(
-            "\(presentation.countdownText) \(presentation.progressFraction) \(finalFive) \(haptics)"
+            "\(presentation.countdownText) \(interval.progressFraction(at: tick)) \(finalFive) \(haptics)"
         )
     }
 

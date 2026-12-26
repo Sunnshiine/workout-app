@@ -3,16 +3,14 @@ import Foundation
 struct RestPillPresentation: Equatable, Sendable {
     let countdownText: String
     let accessibilityLabel: String
-    let progressFraction: Double
 
-    init(kind: RestKind, remaining: TimeInterval, duration: TimeInterval) {
+    init(kind: RestKind, remaining: TimeInterval) {
         let clampedRemaining = max(0, remaining)
         let totalSeconds = Int(ceil(clampedRemaining))
         let minutes = totalSeconds / 60
         let seconds = totalSeconds % 60
 
         countdownText = RestInterval.countdownText(seconds: totalSeconds)
-        progressFraction = RestInterval.progressFraction(remaining: clampedRemaining, duration: duration)
         accessibilityLabel = Self.accessibilityLabel(kind: kind, minutes: minutes, seconds: seconds)
     }
 
