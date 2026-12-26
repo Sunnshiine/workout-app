@@ -18,18 +18,19 @@ EOF
 # run_one WORK TEST: the output goes to a file, not a pipe, which a process the test leaves behind would
 # hold open. lockf keeps two tests' groups from interleaving.
 run_one() {
-    local work=$1 test=$2 name=${2//\//_} status=0 began=$SECONDS
+    local work=$1 test=$2 out=$1/$2 status=0 began=$SECONDS
+    mkdir -p "${out%/*}"
     lockf -k "$work/print.lock" echo "started $test"
-    "$test" >"$work/$name.log" 2>&1 </dev/null || status=$?
+    "$test" >"$out.log" 2>&1 </dev/null || status=$?
     {
         echo "::group::$test"
-        cat "$work/$name.log"
+        cat "$out.log"
         [ "$status" = 0 ] || echo "::error::$test failed"
         echo "::endgroup::"
         echo "finished $test: exit $status after $((SECONDS - began)) s"
-    } >"$work/$name.group"
-    lockf -k "$work/print.lock" cat "$work/$name.group"
-    echo "$status" >"$work/$name.status"
+    } >"$out.group"
+    lockf -k "$work/print.lock" cat "$out.group"
+    echo "$status" >"$out.status"
 }
 
 case ${1:-} in
@@ -67,7 +68,7 @@ done
 count=0 failed=0
 for test in $tests; do
     count=$((count + 1))
-    status=$(cat "$work/${test//\//_}.status" 2>/dev/null)
+    status=$(cat "$work/$test.status" 2>/dev/null)
     [ "$status" != 0 ] || continue
     failed=$((failed + 1))
     [ -n "$status" ] || echo "::error::$test never reported a status"

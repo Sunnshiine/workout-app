@@ -170,12 +170,12 @@ expect "a knob that is not a whole number is a usage error" "$status $(cat "$roo
 echo "usage"
 build_slot; status=$?
 expect "with no command it prints the usage and exits 2" "$status $(head -1 "$root/err")" \
-    "2 Usage: scripts/build-slot.sh [--as SCRIPT] [--log FILE] <command> [arg...]"
+    "2 Usage: scripts/build-slot.sh [--as SCRIPT] [--unmetered] [--log FILE] <command> [arg...]"
 build_slot --as crap.sh; status=$?
 expect "--as with no command is a usage error" "$status" "2"
 build_slot --help; status=$?
 expect "--help prints the usage on stdout and exits 0" "$status $(head -1 "$root/out")" \
-    "0 Usage: scripts/build-slot.sh [--as SCRIPT] [--log FILE] <command> [arg...]"
+    "0 Usage: scripts/build-slot.sh [--as SCRIPT] [--unmetered] [--log FILE] <command> [arg...]"
 
 printf '\npassed %d, failed %d\n' "$pass" "$fail"
 [ "$fail" = 0 ]

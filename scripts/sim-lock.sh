@@ -284,11 +284,12 @@ disk_clear() {
 # hostgate's own lines go to fd 6, the caller's stderr. With --log FILE the command's output goes to
 # FILE; redirecting the whole call would bury hostgate's wait lines in it. scripts/dev-usage.sh record
 # meters the command inside the slot, so its row leaves out the wait, and names the simulator when the
-# caller's sim is set.
+# caller's sim is set. --unmetered, given first, is for a command that meters its own builds and tests.
 with_build_slot() {
-  local log=
+  local log= metered=1
+  [ "${1:-}" != --unmetered ] || { metered=; shift; }
   [ "${1:-}" != --log ] || { log=$2; shift 2; }
-  set -- "$sim_lock_checkout/scripts/dev-usage.sh" record "${1##*/}${2:+ $2}" ${sim:+--sim "$sim"} -- "$@"
+  [ -z "$metered" ] || set -- "$sim_lock_checkout/scripts/dev-usage.sh" record "${1##*/}${2:+ $2}" ${sim:+--sim "$sim"} -- "$@"
   [ -n "${HOSTGATE_SLOT:-}" ] || wait_until_clear "free disk" disk_clear
   if [ -n "$log" ]; then
     hostgate_run sh -c 'exec "$@" >"$0" 2>&1' "$log" "$@"

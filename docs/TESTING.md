@@ -19,7 +19,8 @@ is not, and neither is a split that produces functions without a name a reader w
 
 A test passes every time or it is a defect. `scripts/flake-hunt.sh [--repetitions N] [FILTER]` repeats
 `swift test` until a failure while busy loops hold every core, which surfaces a timing race within a few
-hundred repetitions. Run it on any test that awaits concurrent work before you commit that test.
+hundred repetitions. Run it on any test that awaits concurrent work before you commit that test. A hunt
+holds one of the host's two build slots until it ends (ADR-0020), so filter it to the tests in question.
 
 CI runs a narrower hunt on every pull request. After the gate, `scripts/flake-guard.sh` repeats each test
 whose lines the pull request changed, up to 20 times, on the products the gate built, while three busy

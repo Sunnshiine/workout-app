@@ -82,16 +82,14 @@ What the numbers say:
 - **A disk floor holds every build (amended 2026-10-25).** A build waits while free disk on the
   checkout's volume or HOME's is under `WORKOUT_DISK_FLOOR` (5120 MB), and exits 75 after
   `WORKOUT_ADMIT_WAIT` naming the free and needed space. A run with `--no-build` and a boot do not
-  read the disk. The builds that take no slot, `flake-hunt.sh`, `check-each-commit.sh`, `mutate.sh`,
-  and `crap.sh`, wait for the same floor through `scripts/disk-floor.sh`. `check-each-commit.sh` and
+  read the disk. `scripts/build-slot.sh` waits for the floor before it asks for a slot.
+  `check-each-commit.sh`, `mutate.sh`, and `crap.sh` also wait for it first, through
+  `scripts/disk-floor.sh`. `check-each-commit.sh` and
   `mutate.sh` build in a scratch tree under the primary checkout's `.build`, which can sit on another
   volume than the worktree (on one host the primary checkout was on an external disk and the
   worktrees were not), so they read the scratch tree's volume. `flake-guard.sh` builds nothing, so it
-  does not wait. Three builds stay ungated. `measure-dictation.sh` and `prove-dictation.sh` run
-  `swift build --product workout`, whose cold build left 234 MB, before speech runs that are asked
-  for by name and run in no test loop or gate.
-  `crap.sh` reads the floor again when `crap-scorer.sh` has to build its tool, so with `--no-test` and
-  a cached tool it reads no floor. Agents had hit ENOSPC 27 times, mid-build and mid-gate, and the
+  does not wait. `crap.sh` reads the floor again when `crap-scorer.sh` has to build its tool, so with
+  `--no-test` and a cached tool it reads no floor. Agents had hit ENOSPC 27 times, mid-build and mid-gate, and the
   operator stopped four runs over disk. The floor is read when a build is admitted. It reserves
   nothing, so builds admitted together can still use more than it.
   The peak is measured by sampling `du` once every two to three seconds for the whole run, over
@@ -101,8 +99,7 @@ What the numbers say:
   DerivedData, which only grew, 96 MB of module cache, 141 MB in the simulator after its boot shrank
   it, and 29 MB under `.build`. Free disk fell 1417 MB over that run. A cold `swift build
   --build-tests`, as a mutate scratch tree runs, peaked at 416 MB. The floor covers the two slot
-  builds (2.8 GB) and two unslotted `swift` builds (0.8 GB), with 1.5 GB left over for writers that
-  admission does not see. A host whose builds grow should measure again with the same sampling and
+  builds (2.8 GB), with 2.3 GB left over for writers that admission does not see. A host whose builds grow should measure again with the same sampling and
   raise the floor.
 - **`lane.sh down` ignores Xcode's orphaned helpers.** A build leaves `ibtoold`, and a booted
   simulator leaves `DTServiceHub`, working in the lane's worktree for minutes after the run. Both
@@ -160,3 +157,15 @@ still stamped before and after the take, and judges nothing. `WORKOUT_LOAD_LIMIT
 are gone. The limit of 2 is provisional, because no take has been filmed between the two measured
 bands. The Decision above keeps its original text, and this section replaces its first point's
 second sentence.
+
+## Amendment (2026-12-25): `swift test --skip-build` is heavy
+
+A slot is for work that compiles or runs the `swift test` suite. `swift test --skip-build` compiles
+nothing, but it runs about 2000 tests and used 20 to 25 s of CPU a run (#1239). The raw-build hook and
+`scripts/lint-build-slots.py` now refuse it outside a slot. `swift run --skip-build` stays light.
+
+- `flake-hunt.sh` holds one slot from its build to its last repetition, and starts its busy loops only
+  once it has the slot. A hunt loads every core on purpose, so it counts as one of the two heavy jobs.
+  A long hunt leaves one slot for everyone else until it ends.
+- `mutate.sh` holds one slot across a mutant's build and its tests, and gives it back before the next
+  mutant. The mutant's time limit starts once it has the slot.

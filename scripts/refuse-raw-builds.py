@@ -341,8 +341,9 @@ def swift_refusal(argv):
     if sub == "run" and positionals:
         flags = [f for f in flags if f[0] < positionals[0][0]]
     flags = {flag for _, flag in flags}
-    skips_build = "--skip-build" in flags and not (sub == "run" and "--repl" in flags)
-    if SWIFT_NO_COMPILE & flags or (sub != "build" and skips_build):
+    # swift test --skip-build still runs the tests, which is heavy on its own (ADR-0020).
+    runs_built_product = sub == "run" and "--skip-build" in flags and "--repl" not in flags
+    if SWIFT_NO_COMPILE & flags or runs_built_product:
         return None
     return {COVERAGE} if sub == "test" and "--enable-code-coverage" in flags else set()
 

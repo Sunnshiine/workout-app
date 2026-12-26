@@ -257,7 +257,7 @@ fi
 if [ -e "$stall_mark" ]; then
   lease_kept
   echo "stopped xcodebuild test-without-building: no test started or finished for $WORKOUT_TEST_STALL_SECONDS s (WORKOUT_TEST_STALL_SECONDS); log: $log" >&2
-  unfinished=$(awk -v mode=unfinished -f "$repo/scripts/test-log.awk" "$log")
+  unfinished=$(LC_ALL=C awk -v mode=unfinished -f "$repo/scripts/test-log.awk" "$log")
   if [ -n "$unfinished" ]; then
     printf 'started and never finished:\n%s\n' "$(sed 's/^/  /' <<< "$unfinished")" >&2
   else
@@ -270,7 +270,7 @@ if [ -e "$idle_mark" ]; then
   rm -f "$idle_mark"
   echo "stopped xcodebuild test-without-building: no output and almost no CPU for $WORKOUT_TEST_IDLE_SECONDS s after its last test finished (WORKOUT_TEST_IDLE_SECONDS)" >&2
   rc=0
-  [ -z "$(awk -v mode=failures -f "$repo/scripts/test-log.awk" "$log")" ] || rc=65
+  [ -z "$(LC_ALL=C awk -v mode=failures -f "$repo/scripts/test-log.awk" "$log")" ] || rc=65
 else
   # What xcodebuild prints when CoreSimulator or the test runner breaks rather than the app (#537, #908).
   # "Early unexpected exit" only from the XCTest runner; the app crashing at launch prints it too.
