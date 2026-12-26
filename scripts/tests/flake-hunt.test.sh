@@ -1,41 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
-# CI sets GITHUB_ACTIONS, under which test-log-summary.sh adds ::error lines these checks do not expect.
-unset GITHUB_ACTIONS
-
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-root=$(mktemp -d) || exit 3
-# Every process a hunt here starts runs a stub under $root/bin, so this ends exactly the harness's own.
-trap 'pkill -f "$root/" 2>/dev/null; rm -rf "$root"' EXIT
-repo=$root/repo
-mkdir -p "$repo/scripts" "$root/bin"
-find "$script_dir/.." -maxdepth 1 -type f -exec cp {} "$repo/scripts/" \;
-export WORKOUT_DISK_FLOOR=0 WORKOUT_HOST_LOCK_DIR=$root/locks
-# A fake hostgate first on PATH, so no test takes or waits for a real host slot.
-mkdir -p "$root/bin" && cp "$script_dir/fake-hostgate" "$root/bin/hostgate"
-export FAKE_HOSTGATE_LOG=$root/hostgate.log HOSTGATE_STATE_DIR=$root/hostgate-state WORKOUT_DEV_USAGE_DIR=$root/dev-usage
-unset HOSTGATE_SLOT
-pass=0
-fail=0
-
-ok()  { pass=$((pass + 1)); printf '  ok   %s\n' "$1"; }
-bad() { fail=$((fail + 1)); printf '  FAIL %s\n' "$1"; }
-
-cat >"$root/bin/swift" <<'STUB'
-#!/bin/sh
-[ "$1" = test ] || { [ -z "${STUB_BUILD_HOLD:-}" ] || { echo $$ >"$STUB_BUILD_HOLD"; exec "${0%/*}/spin"; }; [ -z "${STUB_BUILD_LOG:-}" ] || cat "$STUB_BUILD_LOG"; exit "${STUB_BUILD_RC:-0}"; }
-while [ $# -gt 0 ]; do [ "$1" = --xunit-output ] && xunit=$2; shift; done
-[ -z "${STUB_HOLD:-}" ] || { "${0%/*}/spin" </dev/null >/dev/null 2>&1 & echo $! >"$STUB_HOLD"; while :; do sleep 0.1; done; }
-[ -z "${STUB_TESTS:-}" ] ||
-    printf '<testsuites>\n  <testsuite name="TestResults" errors="0" tests="%s" failures="0">\n' "$STUB_TESTS" \
-        >"${xunit%.xml}-swift-testing.xml"
-cat "$STUB_LOG"
-exit "$STUB_RC"
-STUB
-printf '#!/bin/sh\nexit 1\n' >"$root/bin/gh"
-printf '#!/bin/sh\nwhile :; do sleep 0.2; done\n' >"$root/bin/spin"
-ln -s spin "$root/bin/yes"
-chmod +x "$root/bin/swift" "$root/bin/gh" "$root/bin/spin"
+# shellcheck source=scripts/tests/flake-hunt-harness.sh
+. "$(dirname "${BASH_SOURCE[0]}")/flake-hunt-harness.sh"
 
 check() {
     local name=$1 want_status=$2 want_out=$3 swift_status=$4 log=$5
@@ -132,7 +98,7 @@ no_test() {
     local status=$? log
     log=$(head -1 "$root/out")
     want_err="$want_err; see ${log#log: }"
-    if [ "$status" = 65 ] && [ "$(grep -vc '^run: ' "$root/out")" -eq 1 ] && [ "$(cat "$root/err")" = "$want_err" ]; then
+    if [ "$status" = 65 ] && [ "$(grep -vc '^run: ' "$root/out")" -eq 1 ] && [ "$(said)" = "$want_err" ]; then
         ok "$name"
     else
         bad "$name: exit $status (want 65)"
@@ -151,7 +117,7 @@ build_failure() {
         "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err"
     local status=$? out err want_err
     out=$(cat "$root/out")
-    err=$(cat "$root/err")
+    err=$(said)
     want_err="${want_lines:+$want_lines
 }build log: ${out#log: }"
     if [ "$status" = 65 ] && [ "$(wc -l <"$root/out")" -eq 1 ] && [ "$err" = "$want_err" ]; then
@@ -179,14 +145,11 @@ WORKOUT_DISK_FLOOR=99999999 WORKOUT_ADMIT_WAIT=0 PATH="$root/calls-bin:$PATH" \
     "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err"
 status=$?
 if [ "$status" = 75 ] && [ ! -e "$root/swift-calls" ] &&
-    [ "$(sed -E -e 's/free disk is [0-9]+ MB/free disk is N MB/' -e 's/after [0-2] s/after N s/' "$root/err")" = "gave up after N s waiting for free disk: free disk is N MB on the volume holding $repo, under the floor of 99999999 MB (WORKOUT_DISK_FLOOR) a build needs" ]; then
+    [ "$(sed -E -e 's/free disk is [0-9]+ MB/free disk is N MB/' -e 's/after [0-2] s/after N s/' <(said))" = "gave up after N s waiting for free disk: free disk is N MB on the volume holding $repo, under the floor of 99999999 MB (WORKOUT_DISK_FLOOR) a build needs" ]; then
     ok "free disk under WORKOUT_DISK_FLOOR stops a hunt with 75 before it builds"
 else
     bad "free disk under WORKOUT_DISK_FLOOR stops a hunt with 75: exit $status, swift calls: $(cat "$root/swift-calls" 2>/dev/null), $(cat "$root/err")"
 fi
-
-loops() { pgrep -f "$root/bin/yes" | wc -l | tr -d ' '; }
-loops_settled() { local i=0; while [ "$(loops)" != 0 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; loops; }
 
 STUB_LOG=$root/swift.log STUB_RC=0 WORKOUT_RUN='bad name' PATH="$root/bin:$PATH" \
     "$repo/scripts/flake-hunt.sh" --load 3 --repetitions 1 >"$root/out" 2>"$root/err"
@@ -208,10 +171,6 @@ else
     bad "a hunt that cannot record its busy loops: exit $status, $(loops) busy loops left, stderr: $(cat "$root/err")"
 fi
 
-alive() { local pid n=0; for pid in "$@"; do ! kill -0 "$pid" 2>/dev/null || n=$((n + 1)); done; echo "$n"; }
-settled() { local i=0; while [ "$(alive "$@")" != 0 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; alive "$@"; }
-export WORKOUT_RUN_DIR=$root/runs
-printf 'x\n' >"$root/swift.log"
 # Starts a hunt whose test process holds, with a child of its own, and sets hunt, recorded, and child.
 hold() {
     rm -f "$root/holding"
@@ -259,7 +218,6 @@ else
     bad "a slot hostgate gives up on stops the hunt with 75: exit $status, $(cat "$root/err")"
 fi
 
-expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1: got '$2', want '$3'; stderr: $(cat "$root/err")"; fi; }
 : >"$FAKE_HOSTGATE_LOG"
 STUB_LOG=$root/swift.log STUB_RC=0 STUB_TESTS=1 PATH="$root/bin:$PATH" \
     "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err"
@@ -269,102 +227,11 @@ expect "a hunt takes one slot, which its build and its tests both run in" \
 workout-app:flake-hunt.sh nested=yes record swift build
 workout-app:flake-hunt.sh nested=yes record swift test"
 
-# Starts a hunt that stops at the first of its stages to wait, TERMs it once "$@" holds, and prints
-# what is left of it.
-term_when() {
-    STUB_LOG=$root/swift.log STUB_RC=0 PATH="$root/bin:$PATH" \
-        "$repo/scripts/flake-hunt.sh" --load 2 --repetitions 1 >"$root/out" 2>"$root/err" &
-    hunt=$!
-    for _ in $(seq 1 100); do "$@" && break; sleep 0.1; done
-    loops_before=$(loops)
-    kill -TERM "$hunt"; wait "$hunt" 2>/dev/null
-    status=$?
-    sleep 0.3
-}
-queued() { [ -s "$FAKE_HOSTGATE_LOG" ]; }
-: >"$FAKE_HOSTGATE_LOG"
-export FAKE_HOSTGATE_QUEUE=5
-term_when queued
-unset FAKE_HOSTGATE_QUEUE
-expect "a queued hunt runs no busy loop, and a SIGTERM ends it before it builds" \
-    "$status $loops_before $(loops) $(pgrep -f "$repo/scripts/flake-hunt.sh" | wc -l | tr -d ' ') $(wc -l <"$FAKE_HOSTGATE_LOG" | tr -d ' ')" "143 0 0 0 1"
-
-export STUB_BUILD_HOLD=$root/building
-building() { [ -s "$STUB_BUILD_HOLD" ]; }
-term_when building
-unset STUB_BUILD_HOLD
-expect "a SIGTERM during the build ends the build" "$status $(settled "$(cat "$root/building")")" "143 0"
-
 expect "a hunt meters its build and its tests once each, under their own names" \
     "$(rm -f "$WORKOUT_DEV_USAGE_DIR/commands.tsv"
     STUB_LOG=$root/swift.log STUB_RC=0 STUB_TESTS=1 PATH="$root/bin:$PATH" \
         "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err"
     sed 1d "$WORKOUT_DEV_USAGE_DIR/commands.tsv" | cut -f3,4 | tr '\t\n' ' ,')" "swift build 0,swift test 0,"
-
-# Starts a hunt that leads its own process group, SIGKILLs that pid or group once "$@" holds, and sets
-# left to the processes of the hunt still running 7 s later, past the queue's 5 s, and calls to what it
-# asked swift for.
-kill_when() {
-    local how=$1
-    shift
-    rm -f "$root/holding" "$root/building" "$root/swift-ran"
-    : >"$FAKE_HOSTGATE_LOG"
-    set -m
-    STUB_LOG=$root/swift.log STUB_RC=0 PATH="$root/logged-bin:$root/bin:$PATH" \
-        "$repo/scripts/flake-hunt.sh" --load 2 --repetitions 1 >"$root/out" 2>"$root/err" &
-    hunt=$!
-    set +m
-    for _ in $(seq 1 100); do "$@" && break; sleep 0.1; done
-    sleep 0.5
-    if [ "$how" = group ]; then kill -KILL -- "-$hunt"; else kill -KILL "$hunt"; fi
-    wait "$hunt" 2>/dev/null
-    sleep 7
-    left=$(pgrep -f "$root/" | grep -vx $$ | wc -l | tr -d ' ')
-    calls=$(cat "$root/swift-ran" 2>/dev/null | tr '\n' ' ')
-    pkill -KILL -f "$root/" 2>/dev/null
-}
-mkdir -p "$root/logged-bin"
-printf '#!/bin/sh\necho "$1" >>"%s/swift-ran"\nexec "%s/bin/swift" "$@"\n' "$root" "$root" >"$root/logged-bin/swift"
-chmod +x "$root/logged-bin/swift"
-testing() { [ -s "$root/holding" ]; }
-for how in pid group; do
-    FAKE_HOSTGATE_QUEUE=5 kill_when $how queued
-    expect "a SIGKILL of a queued hunt's $how leaves nothing running and builds nothing" \
-        "$(wc -l <"$FAKE_HOSTGATE_LOG" | tr -d ' ') $left ${calls:-none}" "1 0 none"
-    STUB_BUILD_HOLD=$root/building kill_when $how eval '[ -s "$root/building" ]'
-    expect "a SIGKILL of a building hunt's $how ends the build and starts no busy loop or test" "$left $calls" "0 build "
-    STUB_HOLD=$root/holding kill_when $how testing
-    expect "a SIGKILL of a testing hunt's $how ends its busy loops and tests" "$left $calls" "0 build test "
-done
-
-# The first --record is the starting script's, before the run has a pidfile for its watcher to reap.
-mv "$repo/scripts/reap.sh" "$repo/scripts/real-reap.sh"
-cat >"$repo/scripts/reap.sh" <<'STUB'
-#!/bin/bash
-if [ "$1" = --record ] && [ -z "${WORKOUT_RUN:-}" ]; then kill -KILL "$PPID"; exit 1; fi
-exec "${0%/*}/real-reap.sh" "$@"
-STUB
-chmod +x "$repo/scripts/reap.sh"
-STUB_HOLD=$root/holding kill_when pid true
-mv "$repo/scripts/real-reap.sh" "$repo/scripts/reap.sh"
-expect "a SIGKILL before the hunt is recorded leaves nothing running" "$left $(grep -c test <<<"$calls")" "0 0"
-
-# hostgate passes on a SIGTERM that the hunt's group already got, so the hunt inside the slot gets two.
-left=0
-for round in $(seq 10); do
-    rm -f "$root/building"
-    STUB_BUILD_HOLD=$root/building FLAKE_HUNT_LOG=$root/burst.log WORKOUT_RUN=burst-$round \
-        FLAKE_HUNT_OWNER="$$ $(. "$repo/scripts/same-process.sh"; proc_stamp $$)" PATH="$root/bin:$PATH" \
-        "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err" &
-    hunt=$!
-    for _ in $(seq 100); do [ -s "$root/building" ] && break; sleep 0.1; done
-    sleep 0.2
-    for _ in $(seq 20); do kill -TERM "$hunt" 2>/dev/null; done
-    wait "$hunt" 2>/dev/null
-    [ "$(settled "$(cat "$root/building")")" = 0 ] || left=$((left + 1))
-    pkill -KILL -f "$root/" 2>/dev/null
-done
-expect "a second SIGTERM never keeps the hunt from ending its build" "$left" 0
 
 printf '\npassed %s, failed %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1

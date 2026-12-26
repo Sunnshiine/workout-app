@@ -37,7 +37,6 @@ done
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
-. "$repo/scripts/same-process.sh"
 
 # The hunt runs itself again inside the slot, with the log path it chose here. HOSTGATE_SLOT cannot
 # mark that second run, because a host without hostgate never sets it.
@@ -67,22 +66,29 @@ if [ -z "${FLAKE_HUNT_LOG:-}" ]; then
 while os.getppid() == int(sys.argv[1]): time.sleep(0.5)
 os.execv(sys.argv[2], sys.argv[2:])' "$$" "$repo/scripts/reap.sh" "$run" </dev/null >/dev/null 2>&1 6>&- &
   watcher=$!
-  with_build_slot --unmetered env FLAKE_HUNT_LOG="$log" FLAKE_HUNT_OWNER="$$ $(proc_stamp $$)" WORKOUT_RUN="$run" "$repo/scripts/flake-hunt.sh" ${args[@]+"${args[@]}"} </dev/null &
+  # The job asks for a slot only once it is recorded, so a kill before that leaves the watcher nothing to
+  # miss: the pipe's one writer is this script, and its end closes the pipe.
+  gate=$(mktemp -d)
+  mkfifo "$gate/pipe"
+  exec 8<>"$gate/pipe" 9<"$gate/pipe"
+  rm -r "${gate:?}"
+  {
+    read -r _ <&9 || exit 1
+    exec 9<&-
+    with_build_slot --unmetered env FLAKE_HUNT_LOG="$log" WORKOUT_RUN="$run" "$repo/scripts/flake-hunt.sh" ${args[@]+"${args[@]}"}
+  } </dev/null 8>&- &
   job=$!
   set +m
-  # A hunt that has already given up, as for a full disk, leaves nothing to record.
-  "$repo/scripts/reap.sh" --record "$run" "$job" 2>/dev/null || ! kill -0 "$job" 2>/dev/null ||
-    "$repo/scripts/reap.sh" --record "$run" "$job" || exit 1
+  "$repo/scripts/reap.sh" --record "$run" "$job" 8>&- 9<&- || exit 1
+  echo >&8
+  exec 8>&- 9<&-
   rc=0
   wait "$job" || rc=$?
   job=
   exit "$rc"
 fi
-log=$FLAKE_HUNT_LOG run=$WORKOUT_RUN owner=$FLAKE_HUNT_OWNER
-unset FLAKE_HUNT_LOG FLAKE_HUNT_OWNER
-# Ends this run once the script that started it is gone. That script's watcher reaps only what was
-# recorded when it died, so ask before the first child and after recording each later one.
-still_owned() { same_process "${owner%% *}" "${owner#* }" || exit 1; }
+log=$FLAKE_HUNT_LOG run=$WORKOUT_RUN
+unset FLAKE_HUNT_LOG
 
 hogs=()
 # Ends its children by their groups and leaves the run's pidfile, which also names this script's own
@@ -91,13 +97,11 @@ hogs=()
 # TERM trap the second one ends bash before its EXIT trap has killed anything.
 trap 'trap "" TERM; for child in $(jobs -pr); do kill -- "-$child" 2>/dev/null || true; done' EXIT
 trap 'trap "" TERM; exit 143' TERM
-still_owned
 set -m
 "$repo/scripts/build-slot.sh" --as flake-hunt.sh --log "$log" swift build --build-tests </dev/null &
 build=$!
 set +m
 "$repo/scripts/reap.sh" --record "$run" "$build" 2>/dev/null || true
-still_owned
 wait "$build" || {
   # Without a log the build never started: the host stayed busy (75), which is no build failure.
   [ -e "$log" ] || exit 75
@@ -111,7 +115,6 @@ for (( i = 0; i < load; i++ )); do
 done
 set +m
 [ ${#hogs[@]} = 0 ] || "$repo/scripts/reap.sh" --record "$run" "${hogs[@]}" || exit 1
-still_owned
 
 rm -f "${log%.log}-swift-testing.xml"
 set +e -m
@@ -122,7 +125,6 @@ tests=$!
 set +m
 # A test process that already ended, as one that matched no test can, leaves nothing to reap.
 "$repo/scripts/reap.sh" --record "$run" "$tests" 2>/dev/null || true
-still_owned
 wait "$tests"
 rc=$?
 set -e
