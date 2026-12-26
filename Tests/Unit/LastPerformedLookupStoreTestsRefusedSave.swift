@@ -35,7 +35,8 @@ extension LastPerformedSnapshotRebuildTests {
             }
         }
         #expect(store.snapshot == before)
-        #expect([store.entryCount(baseName: "Squat"), store.entryCount(baseName: "Row")] == [1, 0])
+        #expect(store.entryCount(baseName: "Squat") == 1)
+        #expect(store.entryCount(baseName: "Row") == 0)
         if rollsBack { context.rollback() } else { unsavable.parts = [UnsavableModelPart()] }
 
         try store.ingest([entry("Deadlift", "405x3@8", on: Self.day(300), in: "Block 26 · W1 D1")])
