@@ -8,7 +8,7 @@ import Testing
 // MARK: - Fixtures
 
 @MainActor
-private func makeHistoryFillContainer() throws -> ModelContainer {
+func makeHistoryFillContainer() throws -> ModelContainer {
     try ModelContainer(
         for: Block.self,
         PendingWrite.self,
@@ -28,19 +28,24 @@ private func instantBackoff() -> SheetsBackoff {
     SheetsBackoff(schedule: [.zero], sleep: { _ in })
 }
 
+/// The tabs the store holds as read, or nil when it holds no cursor for the spreadsheet.
 @MainActor
-private func historyFillCursor(in context: ModelContext, spreadsheetId: String) -> HistoryFillCursor? {
-    let descriptor = FetchDescriptor<HistoryFillCursor>(
-        predicate: #Predicate { $0.spreadsheetId == spreadsheetId }
-    )
-    return try? context.fetch(descriptor).first
+func storedReadTabs(in context: ModelContext, spreadsheetId: String = "sid") throws -> [String]? {
+    try context.fetch(FetchDescriptor<HistoryFillCursor>())
+        .first { $0.spreadsheetId == spreadsheetId }?
+        .readTabs(by: .current)
 }
 
-private func squatRequest(titles: [String], baseNames: Set<String> = ["Squat"]) -> ExerciseHistoryFill.Request {
+func squatRequest(
+    titles: [String],
+    baseNames: Set<String> = ["Squat"],
+    currentTab: String = "Block 27",
+    spreadsheetId: String = "sid"
+) -> ExerciseHistoryFill.Request {
     ExerciseHistoryFill.Request(
-        spreadsheetId: "sid",
+        spreadsheetId: spreadsheetId,
         tabTitles: titles,
-        currentTab: "Block 27",
+        currentTab: currentTab,
         baseNames: baseNames
     )
 }
@@ -102,7 +107,7 @@ private final class ProgressTicks {
     #expect(index.entryCount(baseName: "Squat") == 2)
     #expect(index.snapshot.lookup(for: "Squat")?.resultText == "245x5@8")
     #expect(index.snapshot.lookup(for: "Squat")?.sourceText == "Block 26 · W1 D1")
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid") == nil)
+    #expect(try storedReadTabs(in: container.mainContext) == ["Block 26", "Block 25"])
 }
 
 @MainActor
@@ -129,16 +134,14 @@ private final class ProgressTicks {
     #expect(outcome == .coverageReached(tabsIngested: 4))
     #expect(await client.recorder.tabs() == ["Block 26", "Block 25", "Block 24", "Block 23"])
     #expect(index.entryCount(baseName: "Squat") == 5)
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid") == nil)
+    #expect(try storedReadTabs(in: container.mainContext) == ["Block 26", "Block 25", "Block 24", "Block 23"])
 }
 
 @MainActor
-@Test func fillReadsNothingWhenCoverageAlreadyHoldsAndClearsAStaleCursor() async throws {
+@Test func fillReadsNothingWhenCoverageAlreadyHolds() async throws {
     let container = try makeHistoryFillContainer()
     let index = LastPerformedLookupStore(context: container.mainContext)
     try index.ingest((1...5).map(squatEntry(week:)))
-    container.mainContext.insert(HistoryFillCursor(spreadsheetId: "sid", deepestIngestedTab: "Block 26"))
-    try container.mainContext.save()
     let client = HistoryFillStubClient(
         titles: ["Intro", "Block 26", "Block 27"],
         grids: ["Block 26": historicalGrid(exerciseName: "Squat", log: "245x5@8", date: "4/24/2026")]
@@ -149,11 +152,11 @@ private final class ProgressTicks {
 
     #expect(outcome == .coverageReached(tabsIngested: 0))
     #expect(await client.recorder.tabs() == [])
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid") == nil)
+    #expect(try storedReadTabs(in: container.mainContext) == nil)
 }
 
 @MainActor
-@Test func repeatedRunsDoNotDuplicateIngestedEntries() async throws {
+@Test func repeatedRunsReadEachHistoricalTabOnce() async throws {
     let container = try makeHistoryFillContainer()
     let client = HistoryFillStubClient(
         titles: ["Block 25", "Block 26", "Block 27"],
@@ -168,19 +171,16 @@ private final class ProgressTicks {
     let first = await fill.run(squatRequest(titles: client.titles))
     let second = await fill.run(squatRequest(titles: client.titles))
 
-    // Coverage is never reached, so both runs read the same tabs; (enteredName, source) dedup keeps
-    // the entry count at exactly the two distinct Sessions.
+    // Two entries never reach coverage, so the second run would read both tabs again if it could.
     #expect(first == .tabsExhausted(tabsIngested: 2))
-    #expect(second == .tabsExhausted(tabsIngested: 2))
-    #expect(await client.recorder.tabs() == ["Block 26", "Block 25", "Block 26", "Block 25"])
+    #expect(second == .tabsExhausted(tabsIngested: 0))
+    #expect(await client.recorder.tabs() == ["Block 26", "Block 25"])
     #expect(index.entryCount(baseName: "Squat") == 2)
 }
 
 @MainActor
 @Test func fillDoesNothingWithoutHistoricalTabs() async throws {
     let container = try makeHistoryFillContainer()
-    container.mainContext.insert(HistoryFillCursor(spreadsheetId: "sid", deepestIngestedTab: "Block 26"))
-    try container.mainContext.save()
     let client = HistoryFillStubClient(titles: ["Intro", "Block 27"], grids: [:])
     let fill = makeHistoryFill(
         client: client,
@@ -192,14 +192,12 @@ private final class ProgressTicks {
 
     #expect(outcome == .nothingToScan)
     #expect(await client.recorder.tabs() == [])
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid")?.deepestIngestedTab == "Block 26")
+    #expect(try storedReadTabs(in: container.mainContext) == nil)
 }
 
 @MainActor
 @Test func fillDoesNothingWhenTheCurrentBlockHasNoExercises() async throws {
     let container = try makeHistoryFillContainer()
-    container.mainContext.insert(HistoryFillCursor(spreadsheetId: "sid", deepestIngestedTab: "Block 26"))
-    try container.mainContext.save()
     let client = HistoryFillStubClient(
         titles: ["Block 25", "Block 26", "Block 27"],
         grids: ["Block 26": historicalGrid(exerciseName: "Squat", log: "245x5@8", date: "4/24/2026")]
@@ -214,7 +212,7 @@ private final class ProgressTicks {
 
     #expect(outcome == .nothingToScan)
     #expect(await client.recorder.tabs() == [])
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid")?.deepestIngestedTab == "Block 26")
+    #expect(try storedReadTabs(in: container.mainContext) == nil)
 }
 
 // MARK: - Halting
@@ -243,7 +241,7 @@ private final class ProgressTicks {
     #expect(outcome == .halted(tab: "Block 26", reason: .retriesExhausted, tabsIngested: 0))
     #expect(await client.recorder.tabs() == ["Block 26", "Block 26"])
     #expect(index.entryCount(baseName: "Squat") == 0)
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid") == nil)
+    #expect(try storedReadTabs(in: container.mainContext) == nil)
 }
 
 /// A non-transient error is never retried, so the fill halts at that tab instead of skipping it —
@@ -267,7 +265,7 @@ private final class ProgressTicks {
     #expect(outcome == .halted(tab: "Block 26", reason: .unreadable, tabsIngested: 0))
     #expect(await client.recorder.tabs() == ["Block 26"])
     #expect(index.entryCount(baseName: "Squat") == 0)
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid") == nil)
+    #expect(try storedReadTabs(in: container.mainContext) == nil)
 }
 
 @MainActor
@@ -286,7 +284,7 @@ private final class ProgressTicks {
 
     #expect(outcome == .halted(tab: "Block 26", reason: .indexRejected("the index is full"), tabsIngested: 0))
     #expect(await client.recorder.tabs() == ["Block 26"])
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid") == nil)
+    #expect(try storedReadTabs(in: container.mainContext) == nil)
 }
 
 // MARK: - Cursor and progress
@@ -317,11 +315,10 @@ private final class ProgressTicks {
     #expect(index.entryCount(baseName: "Squat") == 1)
     #expect(firstTicks.ticks == [ExerciseHistoryFill.Progress(tab: "Block 26", tabsCompleted: 1, tabsToScan: 3)])
     #expect(first.progress == nil)
-    let cursor = try #require(historyFillCursor(in: container.mainContext, spreadsheetId: "sid"))
-    #expect(cursor.deepestIngestedTab == "Block 26")
+    #expect(try storedReadTabs(in: container.mainContext) == ["Block 26"])
 
     // A fresh fill over the same store stands in for an app restart. Block 25 now reads fine, and
-    // the run resumes below the cursor rather than re-reading Block 26.
+    // the run resumes there rather than re-reading Block 26.
     let secondClient = HistoryFillStubClient(titles: titles, grids: grids)
     let second = makeHistoryFill(
         client: secondClient,
@@ -343,7 +340,7 @@ private final class ProgressTicks {
         ]
     )
     #expect(second.progress == nil)
-    #expect(historyFillCursor(in: container.mainContext, spreadsheetId: "sid") == nil)
+    #expect(try storedReadTabs(in: container.mainContext) == ["Block 26", "Block 25", "Block 24"])
 }
 
 @MainActor

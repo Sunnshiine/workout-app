@@ -12,6 +12,17 @@ The table is filled at sync-time by extending the existing lazy backfill (now `E
 
 Fill robustness lives in the Sheets client, independent of storage: no artificial throttle (sequential single-tab GETs at this reach never approach the 60 reads/min quota); exponential backoff on 429/5xx (1s, 2s, 4s, 8s, then the tab is failed); on a failed tab the fill halts and resumes on the next sync from a persisted deepest-ingested-tab cursor — never a silent skip, because a hole in the middle corrupts the coverage count and triggers pointless deeper scanning. Re-ingesting a tab is idempotent via `source` dedup, so the cursor is advisory. The fill publishes per-tab progress, and the UI surfaces it as a visible, playful progress affordance rather than filling silently.
 
+**Amended 2026-12-25:** the cursor names every historical tab the fill has ingested, not the deepest one, and a clean finish keeps it. A tab is read once, because the index never prunes and ingests every occurrence a tab holds. Before, a fill that ran out of tabs cleared its cursor, so one Exercise with fewer than 5 past entries made every sync read the whole history again: 41 requests and 4.7 MB at 40 Block tabs. A tab is read again when its entries may no longer stand:
+
+- Another spreadsheet synced in between. An entry's `source` names no spreadsheet, so the other one's `Block 26 · W1 D1` overwrites this one's, and only the spreadsheet synced last keeps a cursor.
+- The app updated, because the parser may find more in the tab. Every build counts, whether or not its parser changed, so no one has to remember to bump a version. A local build carries no stamp and does not trigger it.
+- The tab was the current one, or was missing from the Sheet, at a sync since.
+- Set Logs for it were still queued when it was read.
+
+A sync that starts while an earlier one's fill is still reading takes over, and the earlier fill ingests nothing more.
+
+An edit made on the Sheet to a historical tab after its one read reaches Exercise History only with the next of those re-reads. Before, a sync picked it up while coverage was short and missed it once coverage held, so an entry's freshness turned on whether some other Exercise was new. The tab list carries titles alone, so a tab deleted and replaced under the same title between two syncs also reads as the one already ingested.
+
 The evidence function is extended so Unstructured Set Logs count as completion evidence, as the glossary already promises — an Exercise completed only through Unstructured Set Logs earns an entry, rendered as its raw entered text. Fully Skipped occurrences earn no entry.
 
 **Considered alternatives:** On-demand backwards scan at tap time — rejected; it is the approach ADR-0002 already rejected, and the gym-floor context makes offline binding. Persisting old Blocks for per-Set structured fidelity — rejected; the validated digest view renders one line of text per entry and consumes no queryable Set structure, while the change would break the single-Block invariant across `WorkoutStore.reload`, `SyncCoordinator.replacePersistedBlock`, and bootstrap. A CloudKit tier — rejected; it would mirror a re-derivable ≲1 MB index at real infrastructure cost (the Exercise History architecture research at `d73db6d:docs/research/2026-07-11-performance-history-architecture.md`).
