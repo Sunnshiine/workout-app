@@ -88,7 +88,8 @@ What the numbers say:
   `mutate.sh` build in a scratch tree under the primary checkout's `.build`, which can sit on another
   volume than the worktree (on one host the primary checkout was on an external disk and the
   worktrees were not), so they read the scratch tree's volume. `flake-guard.sh` builds nothing, so it
-  does not wait. Agents had hit ENOSPC 27 times, mid-build and mid-gate, and the
+  does not wait. `crap.sh` reads the floor again when `crap-scorer.sh` has to build its tool, so with
+  `--no-test` and a cached tool it reads no floor. Agents had hit ENOSPC 27 times, mid-build and mid-gate, and the
   operator stopped four runs over disk. The floor is read when a build is admitted. It reserves
   nothing, so builds admitted together can still use more than it.
   The peak is measured by sampling `du` once every two to three seconds for the whole run, over

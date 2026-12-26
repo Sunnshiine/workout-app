@@ -15,7 +15,9 @@ parser, so function boundaries and closures are exact) and joins it with llvm-co
 from the coverage profile `swift test --enable-code-coverage` writes. The counting rules are in
 `tools/crap/README.md` and each rule has a test. `scripts/crap.sh` is the one command: it runs
 the tests with coverage, exports lcov, builds the scorer, and prints the worst rows or evaluates
-the gate. `tools/crap/baseline.tsv` lists the functions still above 6 with their recorded score.
+the gate. Locally it builds in `.build/coverage`, apart from plain `swift test`'s `.build`, because
+coverage flags change every compile and a shared build recompiled the package on each switch.
+`tools/crap/baseline.tsv` lists the functions still above 6 with their recorded score.
 The gate fails on a new function above 6, on a baselined function that got worse, and on a
 baseline row that no longer applies, so the baseline can only shrink.
 

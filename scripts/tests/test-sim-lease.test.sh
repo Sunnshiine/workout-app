@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-tests: serial, because it times lease renewals against sleeps.
 set -uo pipefail
 
 # shellcheck source=scripts/tests/test-sim-harness.sh

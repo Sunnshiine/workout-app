@@ -135,6 +135,37 @@ killed       Sources/Gate/Gate.swift:5  sed      5s/10/HANG/  timed out after 2s
 1 mutant: 1 killed
 the hung test is gone"
 
+# The baseline and the first mutant must finish inside this budget, on a loaded host too.
+budgeted() { mutate --budget 15 Sources/Gate/Gate.swift '4s/"gate"/"door"/' '5s/10/HANG/' '5s/10/11/'; }
+sed -i '' 's/budget + 90/budget + 0/' "$repo/scripts/mutate.sh"
+budgeted
+expect "--budget cuts the mutant it runs out on, starts no other, keeps the rows it has, and says when no time was left to recheck the kills" "$status
+$(sed 1,2d <<<"$out")
+$(if kill -0 "$(cat "$root/hang.pid")" 2>/dev/null; then echo "the hung test still runs"; else echo "the hung test is gone"; fi)" '1
+killed       Sources/Gate/Gate.swift:4  sed      4s/"gate"/"door"/  nameIsGate
+not run      Sources/Gate/Gate.swift:5  sed      5s/10/HANG/        time budget
+not run      Sources/Gate/Gate.swift:5  sed      5s/10/11/          time budget
+1 mutant: 1 killed; 2 not run (time budget); kills not rechecked for flakes (time budget)
+the hung test is gone'
+cp "$script_dir/../mutate.sh" "$repo/scripts/"
+
+rm -f "$STUB_CALLS"
+STUB_FLAKY_FROM=2 budgeted
+expect "the flake recheck still runs after the budget is spent" "$status
+$(tail -3 <<<"$out")" '1
+recheck: the untouched snapshot fails nameIsGate
+flaky        Sources/Gate/Gate.swift:4  sed      4s/"gate"/"door"/  nameIsGate
+1 mutant: 1 flaky; 2 not run (time budget)'
+
+sed -i '' 's/gateLimit = 10/gateLimit = HANG/' "$repo/Sources/Gate/Gate.swift"
+mutate --budget 3 Sources/Gate/Gate.swift '4s/"gate"/"door"/'
+expect "a baseline that outlasts --budget exits 2 and prints no mutant row" "$status $(grep -c 'gate"/"door' <<<"$out") $(grep budget <<<"$err")" \
+    "2 0   the baseline outlasted --budget 3"
+git -C "$repo" checkout -q -- Sources/Gate/Gate.swift
+
+mutate --budget 2m Sources/Gate/Gate.swift '5s/10/11/'
+expect "--budget refuses anything but whole seconds" "$status $err" "2 --budget takes whole seconds above 0, not '2m'"
+
 printf '%s\n' '#if canImport(UIKit)' 'let platformLimit = 4' '#endif' >"$repo/Sources/Gate/Platform.swift"
 mutate --filter GateTests Sources/Gate/Platform.swift '2s/4/5/'
 expect "a surviving mutant on a line this build compiles out is unreachable" "$status
@@ -252,6 +283,13 @@ baseline: passed 1 test (test-sim.sh --sim $udid unit)
 killed       App/Auth.swift:2  sed      2s/return false/return true/  AuthTests.testDeniesByDefault
 1 mutant: 1 killed; 1 not run (host busy)
 $udid is held by a test-sim.sh run (pid 1); wait for it to finish, or use another simulator"
+
+rm -f "$STUB_SIM_SEEN"
+STUB_SIM_HUNG_AT=2 mutate --sim $udid App/Auth.swift '2s/return false/return true/'
+expect "a mutant whose simulator run test-sim.sh stops as hung is killed as a timeout, not as a crash" "$status
+$(tail -2 <<<"$out")" "0
+killed       App/Auth.swift:2  sed      2s/return false/return true/  a test hung (WORKOUT_TEST_STALL_SECONDS)
+1 mutant: 1 killed"
 
 rm -f "$STUB_CALLS"
 WORKOUT_DISK_FLOOR=99999999 WORKOUT_ADMIT_WAIT=0 mutate --filter GateTests Sources/Gate/Gate.swift '2s/>= 3/> 3/'

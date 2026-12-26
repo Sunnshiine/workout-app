@@ -14,13 +14,14 @@ die() {
 need_value() { [ "$1" -ge 2 ] || { usage >&2; exit 2; }; }
 plural() { if [ "$1" = 1 ]; then echo "$1 $2"; else echo "$1 ${2}s"; fi; }
 
-sim="" base="" max=40 filters=()
+sim="" base="" max=40 budget="" filters=()
 while [ $# -gt 0 ]; do
     case $1 in
         --sim) need_value $#; sim=$2; shift 2 ;;
         --filter) need_value $#; filters+=("$2"); shift 2 ;;
         --diff) need_value $#; base=$2; shift 2 ;;
         --max) need_value $#; max=$2; shift 2 ;;
+        --budget) need_value $#; budget=$2; shift 2 ;;
         --clean-scratch) scratch_clean; exit 0 ;;
         -h | --help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;
@@ -28,6 +29,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 case $max in '' | *[!0-9]* | 0) die "--max takes a whole number above 0, not '$max'" ;; esac
+[ -z "$budget" ] || case $budget in *[!0-9]* | 0) die "--budget takes whole seconds above 0, not '$budget'" ;; esac
 [ -n "$base" ] || [ $# -ge 2 ] || { usage >&2; exit 2; }
 
 caller=$(git rev-parse --show-toplevel)
@@ -238,14 +240,25 @@ with_timeout() { WITH_TIMEOUT_PY=$with_timeout_py python3 -c "$with_timeout_py" 
 # Sets result, tests, killers, reason, and took: the check's seconds, without its wait for a slot
 # except under --sim, whose wait test-sim.sh does not report.
 run_check() {
-    local log=$1 build_only=${2:-} rc=0 test_log steps start=$SECONDS
+    local log=$1 build_only=${2:-} rc=0 test_log steps start=$SECONDS limit=$limit on_timeout=timeout
     result="" tests=0 killers="" reason="" took=0
+    if [ -n "$budget" ] && [ $((budget - SECONDS)) -lt "$limit" ]; then
+        limit=$((budget - SECONDS)) on_timeout=late
+        if [ "$limit" -le 0 ]; then
+            result=late
+            return
+        fi
+    fi
     if [ -n "$sim" ]; then
         with_timeout "$limit" "$scratch/scripts/test-sim.sh" --sim "$sim" "${selections[@]}" </dev/null >"$log.stdout" 2>"$log.stderr" || rc=$?
         took=$((SECONDS - start))
         cat "$log.stdout" "$log.stderr" >"$log"
         if [ $rc = 124 ]; then
-            result=timeout reason="timed out after ${limit}s"
+            result=$on_timeout reason="timed out after ${limit}s"
+            return
+        fi
+        if [ $rc = 79 ]; then
+            result=timeout reason="a test hung (WORKOUT_TEST_STALL_SECONDS)"
             return
         fi
         if [ $rc = 75 ]; then
@@ -295,7 +308,7 @@ run_check() {
             return
         fi
         if [ $rc = 124 ]; then
-            result=timeout reason="timed out after ${limit}s"
+            result=$on_timeout reason="timed out after ${limit}s"
             return
         fi
     fi
@@ -320,7 +333,7 @@ probe_reach() {
     run_check "$run/$id.probe.log" build-only
     git -C "$scratch" checkout -q "$tree" -- "$mfile"
     case $result in
-        busy) ;;
+        busy | late) ;;
         nocompile | timeout) result=pass reason="" ;;
         *) result=unreachable reason="compiled out of this build (#if or no target)" ;;
     esac
@@ -348,6 +361,7 @@ if [ $runnable -gt 0 ]; then
             fail) sed 's/^/  failed: /' <<<"$killers" >&2 ;;
             nocompile) echo "  did not compile: $reason" >&2 ;;
             error | timeout) echo "  $reason" >&2 ;;
+            late) echo "  the baseline outlasted --budget $budget" >&2 ;;
             pass) echo "  no tests ran; check --filter" >&2 ;;
         esac
         echo "  log: $run/baseline.log" >&2
@@ -365,7 +379,7 @@ print_row() {
     printf '%s\n' "${row%"${row##*[! ]}"}"
 }
 
-killed=0 flaky=0 survived=0 nocompile=0 unreachable=0 errors=0 total=0 busy=""
+killed=0 flaky=0 survived=0 nocompile=0 unreachable=0 errors=0 total=0 out_of_time=0 unchecked="" busy=""
 : >"$run/named-kills.tsv"
 while IFS=$'\t' read -r id mfile line op before after <&3; do
     if [ -f "$run/$id.why" ]; then
@@ -379,6 +393,11 @@ while IFS=$'\t' read -r id mfile line op before after <&3; do
     if [ "$result" = busy ]; then
         busy=$reason
         break
+    fi
+    if [ "$result" = late ]; then
+        out_of_time=$((out_of_time + 1))
+        print_row "not run" "$mfile:$line" "$op" "$before${after:+ -> $after}" "time budget"
+        continue
     fi
     total=$((total + 1))
     case $result in
@@ -406,7 +425,9 @@ while IFS=$'\t' read -r _ mfile line op before after; do
 done <"$run/not-run.tsv"
 
 if [ -z "$busy" ] && [ -s "$run/named-kills.tsv" ]; then
+    [ -z "$budget" ] || budget=$((budget + 90))
     run_check "$run/recheck.log"
+    [ "$result" != late ] || unchecked=1
     if [ "$result" = fail ]; then
         echo "recheck: the untouched snapshot fails $(paste -sd , - <<<"$killers" | sed 's/,/, /g')"
         awk -F'\t' 'FNR == NR { failing[$0] = 1; next }
@@ -428,14 +449,16 @@ for pair in "$killed killed" "$flaky flaky" "$survived SURVIVED" "$nocompile noc
     [ "${pair%% *}" = 0 ] || counts="$counts, $pair"
 done
 summary="$(plural $total mutant)${counts:+: ${counts#, }}"
-[ -z "$busy" ] || summary="$summary; $(($(wc -l <"$run/mutants.tsv") - total)) not run (host busy)"
+[ -z "$busy" ] || summary="$summary; $(($(wc -l <"$run/mutants.tsv") - total - out_of_time)) not run (host busy)"
 [ "$dropped" = 0 ] || summary="$summary; $dropped not run (--max $max)"
+[ "$out_of_time" = 0 ] || summary="$summary; $out_of_time not run (time budget)"
+[ -z "$unchecked" ] || summary="$summary; kills not rechecked for flakes (time budget)"
 echo "$summary"
 if [ -n "$busy" ]; then
     echo "$busy" >&2
     exit 75
 fi
-failed=$((flaky + survived + unreachable + errors + dropped))
+failed=$((flaky + survived + unreachable + errors + dropped + out_of_time))
 [ -n "$base" ] || failed=$((failed + nocompile))
 [ $total = 0 ] || [ $killed -gt 0 ] || failed=$((failed + 1))
 [ $failed = 0 ]

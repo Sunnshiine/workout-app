@@ -18,14 +18,14 @@ Each mutant prints a row  OUTCOME  FILE:LINE  OP  CHANGE  FIRST-KILLER:
   nocompile    the compiler rejects the mutant (no verdict).
   unreachable  this build never compiles the line: needs --sim, or the #if arm the other run covers.
   error        the runner failed without naming a test, or the build failed elsewhere.
-  not run      --max left it out.
+  not run      --max left it out, or --budget ran out first (the row ends in "time budget").
 Exit 0 when every mutant was killed (a generated nocompile does not count). Exit 1 on flaky, SURVIVED,
 unreachable, error, not run, a hand-written nocompile, or none killed. Exit 2 on bad usage or a failing
 baseline. Exit 75 when every scratch tree or the simulator is busy, or free disk stays under WORKOUT_DISK_FLOOR
 (scripts/disk-floor.sh): rerun.
 
-Usage: scripts/mutate.sh [--sim UDID] [--filter SEL]... FILE SED_EXPR [SED_EXPR...]
-       scripts/mutate.sh [--sim UDID] [--filter SEL]... [--max N] --diff BASE [PATH...]
+Usage: scripts/mutate.sh [--sim UDID] [--filter SEL]... [--budget S] FILE SED_EXPR [SED_EXPR...]
+       scripts/mutate.sh [--sim UDID] [--filter SEL]... [--max N] [--budget S] --diff BASE [PATH...]
        scripts/mutate.sh --clean-scratch
 
 The untouched snapshot must pass first; then each mutant runs alone, in scratch trees under the
@@ -54,6 +54,10 @@ primary checkout's .build/scratch/.
                  each exits 1 on the other's lines.
   --max N        runs at most N generated mutants (default 40), taking each file's first mutant
                  before any file's second; unreachable ones never count.
+  --budget S     starts no mutant once the run is S seconds old, stops the one still running, and
+                 lists both as not run. The flake recheck of the kills then gets until S + 90; if it
+                 needs longer, the summary says the kills were not rechecked. A baseline that
+                 outlasts S exits 2. A wait for a build slot can overrun S.
   --filter SEL   the tests that judge each mutant; repeatable. Without --sim: swift test --filter
                  SEL (default the whole suite). With --sim: unit, visual, ui, or a test-sim.sh
                  TEST-ID; a bare suite name means WorkoutTrackerTests/SUITE (default unit).

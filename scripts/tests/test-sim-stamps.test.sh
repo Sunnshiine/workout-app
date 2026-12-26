@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-tests: serial, because it times signals and watchdogs against sleeps.
 set -uo pipefail
 
 # test-sim.sh signals a run, a watchdog or a helper only by the start time it read for it, and a signal

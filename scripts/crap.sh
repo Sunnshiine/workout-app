@@ -31,8 +31,10 @@ scripts/crap.sh [measure|gate|baseline] [options]
   -h, --help         Show this message.
 
 Before the tests it waits for free disk, as scripts/disk-floor.sh does, and exits 75 if it stays low.
+The scorer (tools/crap) comes from scripts/crap-scorer.sh, which builds it once for every worktree.
 
 Artifacts: .build/crap/coverage.lcov, .build/crap/report.json, tools/crap/baseline.tsv
+Without --xcodebuild the tests build in .build/coverage, apart from plain swift test's .build.
 EOF
 }
 
@@ -79,7 +81,10 @@ OUT=".build/crap"
 LCOV="$OUT/coverage.lcov"
 REPORT="$OUT/report.json"
 BASELINE="tools/crap/baseline.tsv"
-PROFDATA=".build/debug/codecov/default.profdata"
+# Coverage flags change every compile, so sharing .build with plain swift test would recompile the
+# whole package on each switch between the two.
+SCRATCH=".build/coverage"
+PROFDATA="$SCRATCH/debug/codecov/default.profdata"
 PROFILES="$(dirname "$PROFDATA")"
 if [[ -n $XCODEBUILD_DIR ]]; then
     PROFILES="$XCODEBUILD_DIR/DerivedData/Build/ProfileData"
@@ -114,7 +119,7 @@ run_tests() {
 
 test_command() {
     if [[ -z $XCODEBUILD_DIR ]]; then
-        scripts/build-slot.sh --as crap.sh --log "$1" swift test --enable-code-coverage
+        scripts/build-slot.sh --as crap.sh --log "$1" swift test --enable-code-coverage --scratch-path "$SCRATCH"
         return
     fi
     # The sibling WorkoutTracker.xcodeproj would win over Package.swift, so name the package
@@ -144,7 +149,7 @@ export_lcov() {
     if [[ -n $XCODEBUILD_DIR ]]; then
         bin="$XCODEBUILD_DIR/DerivedData/Build/Products/Debug"
     else
-        bin="$(swift build --show-bin-path)"
+        bin="$(swift build --scratch-path "$SCRATCH" --show-bin-path)"
     fi
     local test_binary="$bin/WorkoutTrackerTests.xctest/Contents/MacOS/WorkoutTrackerTests"
     local cli_binary="$bin/workout"
@@ -164,17 +169,11 @@ export_lcov() {
 }
 
 build_tool() {
-    rm -f "$OUT/build.log"
-    scripts/build-slot.sh --as crap.sh --log "$OUT/build.log" swift build --package-path tools/crap ||
-        {
-            [[ -e $OUT/build.log ]] || exit 75
-            cat "$OUT/build.log" >&2
-            exit 1
-        }
+    SCORER="$(scripts/crap-scorer.sh "$OUT/build.log")"
 }
 
 measure() {
-    tools/crap/.build/debug/crap measure \
+    "$SCORER" measure \
         --root "$ROOT" \
         --lcov "$LCOV" \
         --source Sources/WorkoutTracker \
@@ -197,13 +196,13 @@ case "$SUBCOMMAND" in
         ;;
     gate)
         step "measure" measure >/dev/null
-        tools/crap/.build/debug/crap gate \
+        "$SCORER" gate \
             --report "$REPORT" --baseline "$BASELINE" \
             --threshold "$THRESHOLD" --tolerance "$TOLERANCE"
         ;;
     baseline)
         step "measure" measure >/dev/null
-        tools/crap/.build/debug/crap baseline \
+        "$SCORER" baseline \
             --report "$REPORT" --write "$BASELINE" --threshold "$THRESHOLD"
         ;;
 esac

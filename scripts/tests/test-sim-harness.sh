@@ -44,6 +44,9 @@ while [ $# -gt 0 ]; do
 done
 cat "$STUB_LOG"
 cp "$STUB_OUT" "$STUB_SEEN"
+# STUB_DRIP lines, one a second, each STUB_DRIP_LINE with its %d the line's number.
+drip=0
+while [ $drip -lt "${STUB_DRIP:-0}" ]; do drip=$((drip + 1)); printf "$STUB_DRIP_LINE\n" $drip; sleep 1; done
 [ -z "${STUB_TOUCH:-}" ] || { touch "$STUB_TOUCH"; sleep 0.5; }
 [ -z "${STUB_DEAF:-}" ] || trap '' TERM
 [ -z "${STUB_RELEASE:-}" ] || while [ ! -e "$STUB_RELEASE" ]; do sleep 0.1; done

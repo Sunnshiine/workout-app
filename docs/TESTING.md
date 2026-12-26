@@ -60,6 +60,13 @@ its name, so a sleep on a clock passed in as a parameter, and `.now` read on a c
 `tests_wait_on_events_not_clocks`. A bare `ContinuousClock.now` with no arithmetic passes it too,
 because two tests hold one as a fixed start instant. Review judges those.
 
+A test that hangs anyway holds a simulator until something stops the run. A Swift Testing time limit
+does not, because it only cancels, and a yield loop or a bare continuation ignores that.
+`scripts/test-sim.sh` stops the run when no test starts or finishes for `WORKOUT_TEST_STALL_SECONDS`
+(600), which ends the app too, names each test that started and never finished, and exits 79. Swift
+Testing runs tests in parallel, so more than one can be named. The limit sits far above the slowest
+test seen, about 115 s on a loaded runner (#1246). Raise it for a test that needs longer. Plain `swift test` has no such stop (#1257).
+
 Title a flaky test's issue with the test's function name, as #978 is. A failing run of
 `scripts/crap.sh`, `scripts/test-sim.sh`, or `scripts/flake-hunt.sh` searches open issue titles for
 each failing test's name and prints the issue it finds.
@@ -101,9 +108,11 @@ appends one row per agent, keyed by the worktree holding its cwd, one per booted
 by device name, and one for the host. `scripts/dev-usage.sh report --since 2h` prints each one's
 CPU seconds (`cpu_s`), those seconds per second of the window (`cores`), its part of the host's
 busy CPU (`share`), and its peak memory footprint (`peak_mb`). The `rest` row is host CPU outside every
-agent and simulator. `scripts/build-slot.sh` runs its command under `scripts/dev-usage.sh record`,
-which appends one row per run, and `report --by command` gives each command's count, median and p90
-CPU seconds, and peak RSS. An in-process subagent counts toward its parent's worktree, since it
+agent and simulator. Every build that takes a slot, through `scripts/build-slot.sh`, `test-sim.sh`, or
+`verify.sh`, runs under `scripts/dev-usage.sh record`, which appends one row per run, and
+`report --by command` gives each command's count, median and p90 CPU seconds, and peak RSS. A
+`test-sim.sh` or `verify.sh` row also has the CPU its leased simulator used during the build. The test
+run after a `test-sim.sh` build takes no slot and has no row. An in-process subagent counts toward its parent's worktree, since it
 shares the parent's process.
 
 ## AI-Generated Code Gate

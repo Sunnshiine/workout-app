@@ -84,4 +84,22 @@ jobs:
       # The stock python3 with no packages, as verify.sh runs it in a shell without the .venv,
       # and the VerifySheet tests that only run on macOS.
       - name: The evidence tests on the stock python3
-        run: python3 -m unittest discover -s .agents/skills/verify/tests -p 'test_evidence*.py'
+        # One process per file, 6 at a time: the tests mostly wait on subprocesses. Each process has its
+        # own lock directories, and its pid is in every simulator name and /tmp path the files share.
+        # unittest passes a file that runs no test, so the step fails one itself.
+        run: |
+          logs=$(mktemp -d)
+          export logs
+          status=0
+          find .agents/skills/verify/tests -name 'test_evidence*.py' -exec basename {} \; | sort > "$logs/files"
+          xargs -n 1 -P 6 sh -c '
+            python3 -m unittest discover -s .agents/skills/verify/tests -p "$1" > "$logs/$1.log" 2>&1 \
+              && grep -q "^Ran [1-9]" "$logs/$1.log" || { echo "::error::$1 failed or ran no test"; exit 1; }
+          ' sh < "$logs/files" || status=1
+          while read -r file; do
+            echo "::group::$file: $(grep "^Ran " "$logs/$file.log")"
+            cat "$logs/$file.log"
+            echo "::endgroup::"
+          done < "$logs/files"
+          awk '/^Ran [0-9]+ test/ { n += $2 } END { print "Ran " n + 0 " tests in all"; exit !n }' "$logs"/*.log
+          exit "$status"
