@@ -101,30 +101,12 @@ final class ExerciseHistoryFill {
         let thisRun = latestRun
         defer { if thisRun == latestRun { progress = nil } }
 
-        let readTabs = tabsAlreadyRead(for: request)
+        let alreadyRead = tabsAlreadyRead(for: request)
         let historicalTabs = scannableTabs(for: request)
         guard !historicalTabs.isEmpty else { return .nothingToScan }
         guard !hasCoverage(for: request.baseNames) else { return .coverageReached(tabsIngested: 0) }
 
-        let tabsToScan = historicalTabs.filter { !readTabs.contains($0) }
-        var tabsIngested = 0
-
-        for tab in tabsToScan {
-            let awaitsQueuedWrites = hasQueuedWrites(for: tab)
-            switch await ingest(tab, spreadsheetId: request.spreadsheetId, run: thisRun) {
-            case .ingested: break
-            case .superseded: return .superseded(tabsIngested: tabsIngested)
-            case .halted(let reason): return .halted(tab: tab, reason: reason, tabsIngested: tabsIngested)
-            }
-
-            if !awaitsQueuedWrites { markRead(tab, spreadsheetId: request.spreadsheetId) }
-            tabsIngested += 1
-            progress = Progress(tab: tab, tabsCompleted: tabsIngested, tabsToScan: tabsToScan.count)
-
-            if hasCoverage(for: request.baseNames) { return .coverageReached(tabsIngested: tabsIngested) }
-        }
-
-        return .tabsExhausted(tabsIngested: tabsIngested)
+        return await readTabs(historicalTabs.filter { !alreadyRead.contains($0) }, for: request, run: thisRun)
     }
 }
 
@@ -148,6 +130,35 @@ extension ExerciseHistoryFill {
         case ingested
         case superseded
         case halted(HaltReason)
+    }
+
+    /// Reads each tab in turn until coverage holds, a tab halts the run, or a later run takes over.
+    private func readTabs(_ tabsToScan: [String], for request: Request, run: Int) async -> Outcome {
+        var tabsIngested = 0
+
+        for tab in tabsToScan {
+            switch await readTab(tab, spreadsheetId: request.spreadsheetId, run: run) {
+            case .ingested: break
+            case .superseded: return .superseded(tabsIngested: tabsIngested)
+            case .halted(let reason): return .halted(tab: tab, reason: reason, tabsIngested: tabsIngested)
+            }
+
+            tabsIngested += 1
+            progress = Progress(tab: tab, tabsCompleted: tabsIngested, tabsToScan: tabsToScan.count)
+
+            if hasCoverage(for: request.baseNames) { return .coverageReached(tabsIngested: tabsIngested) }
+        }
+
+        return .tabsExhausted(tabsIngested: tabsIngested)
+    }
+
+    /// Ingests one tab, and marks it read unless Set Logs were queued for it. The queue is checked
+    /// before the read, because Set Logs that flush during it can be missing from what it returned.
+    private func readTab(_ tab: String, spreadsheetId: String, run: Int) async -> TabIngestion {
+        let awaitsQueuedWrites = hasQueuedWrites(for: tab)
+        let ingestion = await ingest(tab, spreadsheetId: spreadsheetId, run: run)
+        if case .ingested = ingestion, !awaitsQueuedWrites { markRead(tab, spreadsheetId: spreadsheetId) }
+        return ingestion
     }
 
     /// Scan off the main actor, then ingest on it. Anything short of `.ingested` halts the run.
@@ -197,22 +208,37 @@ extension ExerciseHistoryFill {
 
     /// The tabs this run can leave out, once the cursor names only tabs whose entries still stand.
     ///
-    /// Entries carry no spreadsheet, so another spreadsheet's sync may have overwritten this one's
-    /// under the same `source`, and only the last one synced keeps a cursor. The current tab still
-    /// changes on the Sheet, so it is read again when it next turns historical, and so is a tab that
-    /// was deleted and then added back.
+    /// The current tab still changes on the Sheet, so it is read again when it next turns historical,
+    /// and so is a tab that was deleted and then added back.
     private func tabsAlreadyRead(for request: Request) -> [String] {
-        let cursors = (try? context.fetch(FetchDescriptor<HistoryFillCursor>())) ?? []
-        let others = cursors.filter { $0.spreadsheetId != request.spreadsheetId }
-        for other in others { context.delete(other) }
+        dropCursors(exceptFor: request.spreadsheetId)
+        guard let cursor = storedCursor(for: request.spreadsheetId) else { return [] }
 
-        let cursor = cursors.first { $0.spreadsheetId == request.spreadsheetId }
-        let read = cursor?.readTabs(by: build) ?? []
+        let read = cursor.readTabs(by: build)
         let standing = read.filter { $0 != request.currentTab && request.tabTitles.contains($0) }
-        if standing != read { cursor?.keepRead(standing, by: build) }
+        guard standing != read else { return read }
 
-        if !others.isEmpty || standing != read { try? context.save() }
+        cursor.keepRead(standing, by: build)
+        try? context.save()
         return standing
+    }
+
+    /// Entries carry no spreadsheet, so another spreadsheet's sync may have overwritten this one's
+    /// under the same `source`. Only the last one synced keeps a cursor.
+    private func dropCursors(exceptFor spreadsheetId: String) {
+        let descriptor = FetchDescriptor<HistoryFillCursor>(
+            predicate: #Predicate { $0.spreadsheetId != spreadsheetId }
+        )
+        guard let others = try? context.fetch(descriptor), !others.isEmpty else { return }
+        for other in others { context.delete(other) }
+        try? context.save()
+    }
+
+    private func storedCursor(for spreadsheetId: String) -> HistoryFillCursor? {
+        let descriptor = FetchDescriptor<HistoryFillCursor>(
+            predicate: #Predicate { $0.spreadsheetId == spreadsheetId }
+        )
+        return try? context.fetch(descriptor).first
     }
 
     /// A Block that turned historical with Set Logs still queued reads stale until they flush.
@@ -223,10 +249,7 @@ extension ExerciseHistoryFill {
     }
 
     private func markRead(_ tab: String, spreadsheetId: String) {
-        let descriptor = FetchDescriptor<HistoryFillCursor>(
-            predicate: #Predicate { $0.spreadsheetId == spreadsheetId }
-        )
-        if let cursor = try? context.fetch(descriptor).first {
+        if let cursor = storedCursor(for: spreadsheetId) {
             cursor.markRead(tab, by: build)
         } else {
             context.insert(HistoryFillCursor(spreadsheetId: spreadsheetId, readTab: tab, by: build))
