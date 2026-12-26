@@ -90,8 +90,8 @@ What the numbers say:
   does not wait. Three builds stay ungated. `measure-dictation.sh` and `prove-dictation.sh` run
   `swift build --product workout`, whose cold build left 234 MB, before speech runs that are asked
   for by name and run in no test loop or gate.
-  `crap.sh` builds its own tool after it reads the floor for the tests, and with `--no-test` it reads
-  no floor. Agents had hit ENOSPC 27 times, mid-build and mid-gate, and the
+  `crap.sh` reads the floor again when `crap-scorer.sh` has to build its tool, so with `--no-test` and
+  a cached tool it reads no floor. Agents had hit ENOSPC 27 times, mid-build and mid-gate, and the
   operator stopped four runs over disk. The floor is read when a build is admitted. It reserves
   nothing, so builds admitted together can still use more than it.
   The peak is measured by sampling `du` once every two to three seconds for the whole run, over
