@@ -21,7 +21,8 @@ final class SyncCoordinator {
     private(set) var inFlightHistoryFill: Task<ExerciseHistoryFill.Outcome, Never>?
     private var activeSyncCount = 0
     private var activePendingWriteFlushCount = 0
-    private var lastFlush: Task<SyncOutcome, Never>?
+    /// The end of the line that flushes and syncs' Sheet reads wait in.
+    private var lastTurn: Task<Void, Never>?
     /// The flush that has yet to read the queue. Every request made meanwhile shares it.
     private var waitingFlush: (spreadsheetId: String, task: Task<SyncOutcome, Never>)?
 
@@ -80,25 +81,37 @@ final class SyncCoordinator {
     }
 
     func flushPending(spreadsheetId: String) async {
-        outcome = await flushQueue(spreadsheetId: spreadsheetId)
+        outcome = await finish(requestFlush(spreadsheetId: spreadsheetId))
     }
 
-    /// Runs one flush at a time. Two at once would plan the same Set Log twice, and the later write
-    /// could put back a cell the Sheet already holds more Sets in (#702).
-    private func flushQueue(spreadsheetId: String) async -> SyncOutcome {
+    private func finish(_ flush: Task<SyncOutcome, Never>) async -> SyncOutcome {
         activePendingWriteFlushCount += 1
         defer { activePendingWriteFlushCount -= 1 }
+        return await flush.value
+    }
 
-        if let waitingFlush, waitingFlush.spreadsheetId == spreadsheetId { return await waitingFlush.task.value }
-        let ahead = lastFlush
-        let flush = Task {
-            _ = await ahead?.value
+    /// Two flushes at once would plan the same Set Log twice, and the later write could put back a
+    /// cell the Sheet already holds more Sets in (#702).
+    private func requestFlush(spreadsheetId: String) -> Task<SyncOutcome, Never> {
+        if let waitingFlush, waitingFlush.spreadsheetId == spreadsheetId { return waitingFlush.task }
+        let flush = takeTurn { [self] in
             waitingFlush = nil
             return await sendQueue(spreadsheetId: spreadsheetId)
         }
-        lastFlush = flush
         waitingFlush = (spreadsheetId, flush)
-        return await flush.value
+        return flush
+    }
+
+    /// Runs `work` once everything asked for before it has finished. `work` must not wait for a turn
+    /// asked for after its own.
+    private func takeTurn<Answer: Sendable>(_ work: @escaping @MainActor () async -> Answer) -> Task<Answer, Never> {
+        let ahead = lastTurn
+        let turn = Task {
+            _ = await ahead?.value
+            return await work()
+        }
+        lastTurn = Task { _ = await turn.value }
+        return turn
     }
 
     private func sendQueue(spreadsheetId: String) async -> SyncOutcome {
@@ -120,15 +133,28 @@ final class SyncCoordinator {
 
         syncLogger.info("Starting sync for spreadsheetId: \(spreadsheetId, privacy: .private(mask: .hash))")
 
-        let flushOutcome = await flushQueue(spreadsheetId: spreadsheetId)
+        let flush = requestFlush(spreadsheetId: spreadsheetId)
+        let read = takeTurn { [self] in
+            await readBlock(spreadsheetId: spreadsheetId, flushOutcome: flush.value)
+        }
+        _ = await finish(flush)
+        guard let fillRequest = await read.value else { return false }
+        launchHistoryFill(fillRequest)
+        return true
+    }
 
+    /// Replaces the cached Block with the Sheet's, and returns the Exercise History fill to run next,
+    /// or nil when the read failed. It holds one turn from the read to the replacement. A flush in
+    /// between could land a Set Log the read missed and delete the `PendingWrite` that overlays it,
+    /// which would leave the Set not logged in the cache.
+    private func readBlock(spreadsheetId: String, flushOutcome: SyncOutcome) async -> ExerciseHistoryFill.Request? {
         do {
             let titles = try await client.listTabTitles(spreadsheetId: spreadsheetId)
             syncLogger.debug("Tab titles: \(titles, privacy: .private)")
             guard let tab = currentBlockTab(from: titles) else {
                 syncLogger.error("No block tab matched from titles: \(titles, privacy: .private)")
                 outcome = .sync(sheetRead: .noBlockTab, flush: flushOutcome)
-                return false
+                return nil
             }
             syncLogger.debug("Selected tab: \(tab, privacy: .public)")
             let snapshot = try await client.fetchTabSnapshot(spreadsheetId: spreadsheetId, tabName: tab)
@@ -142,19 +168,16 @@ final class SyncCoordinator {
             }
             outcome = .sync(sheetRead: SyncOutcome(parseWarnings: parsed.warnings), flush: flushOutcome)
             syncLogger.info("Done, outcome: \(String(describing: self.outcome), privacy: .public)")
-            launchHistoryFill(
-                ExerciseHistoryFill.Request(
-                    spreadsheetId: spreadsheetId,
-                    tabTitles: titles,
-                    currentTab: tab,
-                    baseNames: parsed.block.exerciseBaseNames
-                )
+            return ExerciseHistoryFill.Request(
+                spreadsheetId: spreadsheetId,
+                tabTitles: titles,
+                currentTab: tab,
+                baseNames: parsed.block.exerciseBaseNames
             )
-            return true
         } catch {
             syncLogger.error("Sync failed: \(String(describing: error), privacy: .private)")
             outcome = .sync(sheetRead: .sheetUnreachable, flush: flushOutcome)
-            return false
+            return nil
         }
     }
 

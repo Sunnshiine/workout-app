@@ -209,7 +209,8 @@ import Testing
     #expect(sync.isSyncing == true)
     #expect(connection.canBeginDestructiveTransition == false)
 
-    await sync.flushPending(spreadsheetId: "current-sheet")
+    let flush = Task { await sync.flushPending(spreadsheetId: "current-sheet") }
+    await waitUntil({ (try? sync.hasPendingWrites()) == nil }, orRecord: "The flush was never asked for")
 
     #expect(SyncStatusBannerPresentation(outcome: sync.outcome, isSyncing: sync.isSyncing)?.text == "Syncing")
     #expect(sync.isSyncing == true)
@@ -224,6 +225,7 @@ import Testing
     client.release()
 
     #expect(await backgroundSync.value == true)
+    await flush.value
     #expect(sync.isSyncing == false)
     #expect(connection.canBeginDestructiveTransition == true)
 }
