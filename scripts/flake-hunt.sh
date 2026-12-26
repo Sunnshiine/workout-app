@@ -37,6 +37,7 @@ done
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
+. "$repo/scripts/same-process.sh"
 
 # The hunt runs itself again inside the slot, with the log path it chose here. HOSTGATE_SLOT cannot
 # mark that second run, because a host without hostgate never sets it.
@@ -66,7 +67,7 @@ if [ -z "${FLAKE_HUNT_LOG:-}" ]; then
 while os.getppid() == int(sys.argv[1]): time.sleep(0.5)
 os.execv(sys.argv[2], sys.argv[2:])' "$$" "$repo/scripts/reap.sh" "$run" </dev/null >/dev/null 2>&1 6>&- &
   watcher=$!
-  with_build_slot --unmetered env FLAKE_HUNT_LOG="$log" WORKOUT_RUN="$run" "$repo/scripts/flake-hunt.sh" ${args[@]+"${args[@]}"} </dev/null &
+  with_build_slot --unmetered env FLAKE_HUNT_LOG="$log" FLAKE_HUNT_OWNER="$$ $(proc_stamp $$)" WORKOUT_RUN="$run" "$repo/scripts/flake-hunt.sh" ${args[@]+"${args[@]}"} </dev/null &
   job=$!
   set +m
   # A hunt that has already given up, as for a full disk, leaves nothing to record.
@@ -77,25 +78,30 @@ os.execv(sys.argv[2], sys.argv[2:])' "$$" "$repo/scripts/reap.sh" "$run" </dev/n
   job=
   exit "$rc"
 fi
-log=$FLAKE_HUNT_LOG run=$WORKOUT_RUN
-unset FLAKE_HUNT_LOG
+log=$FLAKE_HUNT_LOG run=$WORKOUT_RUN owner=$FLAKE_HUNT_OWNER
+unset FLAKE_HUNT_LOG FLAKE_HUNT_OWNER
+# Ends this run once the script that started it is gone. That script's watcher reaps only what was
+# recorded when it died, so ask before the first child and after recording each later one.
+still_owned() { same_process "${owner%% *}" "${owner#* }" || exit 1; }
 
-build= tests= hogs=()
+hogs=()
 # Ends its children by their groups and leaves the run's pidfile, which also names this script's own
-# group, to the script that started it. hostgate passes on a SIGTERM the group already got, so a second
-# one must not cut this short.
-trap 'trap "" TERM; for child in $build $tests ${hogs[@]+"${hogs[@]}"}; do kill -- "-$child" 2>/dev/null || true; done' EXIT
+# group, to the script that started it. The job table, unlike a variable set on the next line, names a
+# child from the moment it starts. hostgate passes on a SIGTERM the group already got, and without a
+# TERM trap the second one ends bash before its EXIT trap has killed anything.
+trap 'trap "" TERM; for child in $(jobs -pr); do kill -- "-$child" 2>/dev/null || true; done' EXIT
+trap 'trap "" TERM; exit 143' TERM
+still_owned
 set -m
 "$repo/scripts/build-slot.sh" --as flake-hunt.sh --log "$log" swift build --build-tests </dev/null &
 build=$!
 set +m
 "$repo/scripts/reap.sh" --record "$run" "$build" 2>/dev/null || true
+still_owned
 wait "$build" || {
-  build=
   # Without a log the build never started: the host stayed busy (75), which is no build failure.
   [ -e "$log" ] || exit 75
   grep -m 20 -E "error:" "$log" >&2 || true; echo "build log: $log" >&2; exit 65; }
-build=
 
 echo "run: $run ($repo/scripts/reap.sh $run ends its processes)"
 set -m
@@ -105,6 +111,7 @@ for (( i = 0; i < load; i++ )); do
 done
 set +m
 [ ${#hogs[@]} = 0 ] || "$repo/scripts/reap.sh" --record "$run" "${hogs[@]}" || exit 1
+still_owned
 
 rm -f "${log%.log}-swift-testing.xml"
 set +e -m
@@ -115,9 +122,9 @@ tests=$!
 set +m
 # A test process that already ended, as one that matched no test can, leaves nothing to reap.
 "$repo/scripts/reap.sh" --record "$run" "$tests" 2>/dev/null || true
+still_owned
 wait "$tests"
 rc=$?
-tests=
 set -e
 # Swift Testing counts its tests in a -swift-testing sibling of the xunit path. XCTest writes that
 # path only under --parallel, so its count is the log's Executed line, which the summary awk reads.

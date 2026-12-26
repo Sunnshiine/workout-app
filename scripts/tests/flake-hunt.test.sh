@@ -336,5 +336,35 @@ for how in pid group; do
     STUB_HOLD=$root/holding kill_when $how testing
     expect "a SIGKILL of a testing hunt's $how ends its busy loops and tests" "$left $calls" "0 build test "
 done
+
+# The first --record is the starting script's, before the run has a pidfile for its watcher to reap.
+mv "$repo/scripts/reap.sh" "$repo/scripts/real-reap.sh"
+cat >"$repo/scripts/reap.sh" <<'STUB'
+#!/bin/bash
+if [ "$1" = --record ] && [ -z "${WORKOUT_RUN:-}" ]; then kill -KILL "$PPID"; exit 1; fi
+exec "${0%/*}/real-reap.sh" "$@"
+STUB
+chmod +x "$repo/scripts/reap.sh"
+STUB_HOLD=$root/holding kill_when pid true
+mv "$repo/scripts/real-reap.sh" "$repo/scripts/reap.sh"
+expect "a SIGKILL before the hunt is recorded leaves nothing running" "$left $(grep -c test <<<"$calls")" "0 0"
+
+# hostgate passes on a SIGTERM that the hunt's group already got, so the hunt inside the slot gets two.
+left=0
+for round in $(seq 10); do
+    rm -f "$root/building"
+    STUB_BUILD_HOLD=$root/building FLAKE_HUNT_LOG=$root/burst.log WORKOUT_RUN=burst-$round \
+        FLAKE_HUNT_OWNER="$$ $(. "$repo/scripts/same-process.sh"; proc_stamp $$)" PATH="$root/bin:$PATH" \
+        "$repo/scripts/flake-hunt.sh" --load 0 --repetitions 1 >"$root/out" 2>"$root/err" &
+    hunt=$!
+    for _ in $(seq 100); do [ -s "$root/building" ] && break; sleep 0.1; done
+    sleep 0.2
+    for _ in $(seq 20); do kill -TERM "$hunt" 2>/dev/null; done
+    wait "$hunt" 2>/dev/null
+    [ "$(settled "$(cat "$root/building")")" = 0 ] || left=$((left + 1))
+    pkill -KILL -f "$root/" 2>/dev/null
+done
+expect "a second SIGTERM never keeps the hunt from ending its build" "$left" 0
+
 printf '\npassed %s, failed %s\n' "$pass" "$fail"
 [ "$fail" -eq 0 ] || exit 1
