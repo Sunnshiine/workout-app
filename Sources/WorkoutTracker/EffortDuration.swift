@@ -1,5 +1,25 @@
 import Foundation
 
+private nonisolated(unsafe) let countPattern =
+    #/
+    (?<low> [0-9]+ (?: \. [0-9]+ )? )
+    (?: \s* [-–—‑‒−] \s* (?<high> [0-9]+ (?: \. [0-9]+ )? ) )?
+    (?:
+        (?<doublePrime> ["″] )
+        | \s* [-–—‑‒−]? \s* (?: seconds? | secs? | s )
+        | \s* [-–—‑‒−]? \s* (?<minutes> minutes? | mins? | m )
+          (?: \s* (?<addedSeconds> [0-5]? [0-9] ) \s* (?: seconds? | secs? | s ) )?
+    )
+    (?! \w )
+    /#.ignoresCase()
+
+private nonisolated(unsafe) let clockPattern =
+    #/
+    (?<lowMinutes> [0-9]{1,2} )? : (?<lowSeconds> [0-9]{2} )
+    (?: \s* [-–—‑‒−] \s* (?<highMinutes> [0-9]{1,2} )? : (?<highSeconds> [0-9]{2} ) )?
+    (?: \s* (?: seconds? | secs? | s | minutes? | mins? ) \b )?
+    /#.ignoresCase()
+
 /// A length of time as a coach writes one, in whole seconds from 1 second to 60 minutes: `15 sec`,
 /// `15s`, `15-sec`, `15 seconds`, `40"`, `:15`, `0:45`, `1:30`, `1 min`, `1.5 min`, `2 minutes`,
 /// `1 min 30 sec`, `1m30s`, in any casing. A range reads as its low end, as a rep range does, and
@@ -38,30 +58,12 @@ struct EffortDuration: Equatable, Hashable, Sendable {
     /// `2-1 min` of `1-2-3-3-2-1 min` does, or that runs on into another colon, as `1:30:0` does,
     /// is not one, and neither is a double prime that closes a quotation.
     static func written(in prose: String) -> [Written] {
-        let count =
-            #/
-            (?<low> [0-9]+ (?: \. [0-9]+ )? )
-            (?: \s* [-–—‑‒−] \s* (?<high> [0-9]+ (?: \. [0-9]+ )? ) )?
-            (?:
-                (?<doublePrime> ["″] )
-                | \s* [-–—‑‒−]? \s* (?: seconds? | secs? | s )
-                | \s* [-–—‑‒−]? \s* (?<minutes> minutes? | mins? | m )
-                  (?: \s* (?<addedSeconds> [0-5]? [0-9] ) \s* (?: seconds? | secs? | s ) )?
-            )
-            (?! \w )
-            /#
-        let clock =
-            #/
-            (?<lowMinutes> [0-9]{1,2} )? : (?<lowSeconds> [0-9]{2} )
-            (?: \s* [-–—‑‒−] \s* (?<highMinutes> [0-9]{1,2} )? : (?<highSeconds> [0-9]{2} ) )?
-            (?: \s* (?: seconds? | secs? | s | minutes? | mins? ) \b )?
-            /#
-        let counted = prose.matches(of: count.ignoresCase()).map { match in
+        let counted = prose.matches(of: countPattern).map { match in
             let unit = CountUnit(minutes: match.minutes, addedSeconds: match.addedSeconds)
             let ends = [match.low, match.high].compactMap { $0 }.map { Double($0).flatMap(unit.seconds) }
             return WrittenEnds(range: match.range, seconds: ends, isDoublePrime: match.doublePrime != nil)
         }
-        let clocked = prose.matches(of: clock.ignoresCase()).map { match in
+        let clocked = prose.matches(of: clockPattern).map { match in
             let high = match.highSeconds.map { [clockSeconds(match.highMinutes, $0)] } ?? []
             return WrittenEnds(range: match.range, seconds: [clockSeconds(match.lowMinutes, match.lowSeconds)] + high, isDoublePrime: false)
         }

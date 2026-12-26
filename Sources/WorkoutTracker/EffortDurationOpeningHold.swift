@@ -23,14 +23,13 @@ private struct NoteClause {
 
     /// `first set`, `top set`, `third set`, `2nd set`, `first three sets`, `set 1`, `set one`,
     /// `Set #2`, `sets 1-2`.
-    static var namesOneSet: Regex<Substring> {
+    nonisolated(unsafe) static let namesOneSet =
         #/
         \b (?: first | second | third | fourth | fifth | sixth | seventh | eighth | ninth | tenth
             | last | final | top | \d+ (?: st | nd | rd | th ) )
         \s+ (?: (?: \d+ | one | two | three | four | five | six | seven | eight | nine | ten ) \s+ )? sets? \b
         | \b sets? \s+ \#? \s* (?: \d | (?: one | two | three | four | five | six | seven | eight | nine | ten ) \b )
         /#.ignoresCase()
-    }
 
     /// A pause in each rep lasts this long or less, so a hold no longer than it opens the Set only
     /// when the clause says so.
@@ -38,28 +37,26 @@ private struct NoteClause {
 
     /// A comma, a semicolon, a line break, or a full stop before a new sentence. The full stop of
     /// `15 sec. hold` or `1.5 min` ends nothing.
-    private static var clauseEnd: Regex<Substring> { /[,;!?\n]|\.(?=\s+[A-Z])/ }
+    private nonisolated(unsafe) static let clauseEnd = /[,;!?\n]|\.(?=\s+[A-Z])/
 
     /// Words that tie a clause to each rep, the last rep, or the time between Sets.
-    private static var pastTheStart: Regex<Substring> {
+    private nonisolated(unsafe) static let pastTheStart =
         /\b(?:each|every|per|all|between|after|last|final|finish(?:es|ing)?|end(?:s|ing)?)\b/.ignoresCase()
-    }
 
     /// A hold at the bottom is a pause in each rep, unless the clause opens the Set with it.
-    private static var atTheBottom: Regex<Substring> { /\bbottom\b/.ignoresCase() }
+    private nonisolated(unsafe) static let atTheBottom = /\bbottom\b/.ignoresCase()
 
     /// A clause about a superset speaks for the other Exercise.
-    private static var superset: Regex<Substring> { /\bsuper\s*-?\s*set/.ignoresCase() }
+    private nonisolated(unsafe) static let superset = /\bsuper\s*-?\s*set/.ignoresCase()
 
     /// `Start w/`, `Begin with`, as the clause's first word. A start later in it, as in
     /// `hold 2 sec at the bottom before you start back up`, is the start of a rep.
-    private static var opensTheSet: Regex<Substring> { /^\s*(?:start|begin)/.ignoresCase() }
+    private nonisolated(unsafe) static let opensTheSet = /^\s*(?:start|begin)/.ignoresCase()
 
     /// How a fragment that only says when or where begins, as `On the last rep` and
     /// `At the bottom` do.
-    private static var frameOpener: Regex<Substring> {
+    private nonisolated(unsafe) static let frameOpener =
         /\s*(?:on|in|at|after|during|each|every|per|between|last|final)\b/.ignoresCase()
-    }
 
     /// The note's clauses. A fragment with no duration that only says when or where, as
     /// `Each rep,` does, belongs to the clause after it.
@@ -106,15 +103,13 @@ private enum HoldGovernor: Equatable {
 
     /// A governing word and what may sit between it and the duration after it: `hold for about`,
     /// `hold at least`, `Hold:`, `Hold (`, `rest ~`.
-    private static var wordBefore: Regex<(Substring, word: Substring)> {
+    private nonisolated(unsafe) static let wordBefore =
         #/\b(?<word>\p{L}+)(?:[\s:(~\-–—]|for|about|approx\.?|at\s+least|up\s+to)*$/#
-    }
 
     /// The governing word right after a duration: `15 sec hold`, `15 sec. hold`, `15-sec hold`,
     /// `15 sec static hold`, `30-second plank hold`.
-    private static var wordAfter: Regex<(Substring, word: Substring)> {
+    private nonisolated(unsafe) static let wordAfter =
         #/[\s.\-]*(?:(?:static|plank)\s+)?(?<word>\p{L}+)/#
-    }
 
     /// The word right before the duration governs it, so the `60 sec` of `Rest 60 sec hold 20 sec`
     /// is a rest. Failing that, the word right after does. A double prime is read only with the
