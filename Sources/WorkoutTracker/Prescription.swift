@@ -1,5 +1,8 @@
 import Foundation
 
+private nonisolated(unsafe) let repTargetPattern = /(\d+)(?:\s*[-–]\s*(\d+))?/
+private nonisolated(unsafe) let rpeLoadPattern = /RPE\s*(.+)/.ignoresCase()
+
 /// What the coach asked of one Set, read once from its Reps, Load and %1RM cells. It is derived
 /// each time and never stored: `ExerciseSet` keeps the cells as the Sheet holds them (ADR-0001),
 /// and anything that displays them reads those raw cells, not this reading.
@@ -36,7 +39,7 @@ enum PrescribedReps: Equatable, Sendable {
 
     init(_ cell: String) {
         let trimmed = cell.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let match = trimmed.wholeMatch(of: /(\d+)(?:\s*[-–]\s*(\d+))?/), let low = Int(match.1) else {
+        guard let match = trimmed.wholeMatch(of: repTargetPattern), let low = Int(match.1) else {
             self = EffortDuration(trimmed).map(Self.timed) ?? .uninterpreted
             return
         }
@@ -69,7 +72,7 @@ enum PrescribedLoad: Equatable, Sendable {
             self = .bodyweight
         } else if let percent = Self.dropPercent(trimmed) {
             self = .drop(percent: percent)
-        } else if let match = trimmed.wholeMatch(of: /RPE\s*(.+)/.ignoresCase()), let rpe = RPE(text: String(match.1)) {
+        } else if let match = trimmed.wholeMatch(of: rpeLoadPattern), let rpe = RPE(text: String(match.1)) {
             self = .rpe(rpe)
         } else {
             self = .uninterpreted

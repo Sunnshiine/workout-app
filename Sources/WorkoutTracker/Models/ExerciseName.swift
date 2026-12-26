@@ -1,5 +1,7 @@
 import Foundation
 
+private nonisolated(unsafe) let cadencePrefixPattern = /^(\d+(?:-\d+)?:\d+(?:-\d+)?:\d+(?:-\d+)?)\s+(.+)$/
+
 /// An Exercise's name: its **Entered Name**, the coach's name cell as written, and the **Base Name**
 /// and **Cadence** that split out of it (CONTEXT.md). The split happens here and nowhere else, so a
 /// `base` never carries a Cadence and a `cadence` always agrees with the prefix on `entered`.
@@ -16,7 +18,7 @@ struct ExerciseName: Hashable, Sendable, ExpressibleByStringLiteral {
 
     init(entered: String) {
         self.entered = entered
-        if let match = entered.wholeMatch(of: /^(\d+(?:-\d+)?:\d+(?:-\d+)?:\d+(?:-\d+)?)\s+(.+)$/) {
+        if let match = entered.wholeMatch(of: cadencePrefixPattern) {
             cadence = String(match.1)
             base = String(match.2)
         } else {

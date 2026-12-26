@@ -245,6 +245,25 @@ custom_rules:
       - string
     severity: error
 
+  # A Regex compiles its program on first match and keeps it (an atomic set-once in the Swift library's
+  # Regex/Core.swift, so threads may share one). A literal inside a function is a new Regex on every
+  # call. These files read every Exercise on a sync, or run on every redraw of the Set card, where that
+  # recompile was most of the time. `.ignoresCase()` also returns a new Regex, so it belongs on the
+  # shared one.
+  hot_path_regexes_are_shared:
+    name: "Hot path Regexes are shared"
+    message: >
+      Hold this Regex in a file-scope `private nonisolated(unsafe) let` or a static let, with any
+      `.ignoresCase()` on it. A literal in a function or a computed property compiles again on every
+      call.
+    regex: '(\w\(\s*(\w+:\s*)?|\{\s*|\breturn\s+|^[ \t]{8,}let\s+\w+\s*=\s*)#?/(?![/*])|\bof:\s*[\w.]+\.ignoresCase\('
+    included: '.*/Sources/WorkoutTracker/(Models/ExerciseName|Prescription|EffortDuration|EffortDurationOpeningHold|Parsing/SheetGrid|Parsing/SheetLayoutInterpreter)\.swift'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    severity: error
+
   # A sync deletes the cached Block and inserts the re-parsed one, so a @Model object a store or a
   # View keeps outlives the read that fetched it and goes Detached under its holder (#972, #1036,
   # #1053). The rule bans the stored var itself, because e264e046 kept one and re-resolved it, and

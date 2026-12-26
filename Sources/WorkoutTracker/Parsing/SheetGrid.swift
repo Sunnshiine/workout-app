@@ -2,6 +2,8 @@ import Foundation
 
 typealias SheetGrid = [[String]]
 
+private nonisolated(unsafe) let a1CellPattern = /([A-Z]+)([1-9][0-9]*)/
+
 /// A Sheet row hidden by the user or by a filter (ADR-0003: hidden rows are never write targets).
 public struct SheetRowVisibility: Sendable, Equatable, Codable {
     public let hiddenByUser: Bool
@@ -73,7 +75,7 @@ public func isA1CellReference(_ reference: String) -> Bool {
 ///
 /// Uppercase only: callers that accept user input fold case at their own boundary.
 func a1CellIndex(_ reference: String) -> (row: Int, col: Int)? {
-    guard let match = reference.wholeMatch(of: /([A-Z]+)([1-9][0-9]*)/), let rowNumber = Int(match.2) else {
+    guard let match = reference.wholeMatch(of: a1CellPattern), let rowNumber = Int(match.2) else {
         return nil
     }
     var colNumber = 0
