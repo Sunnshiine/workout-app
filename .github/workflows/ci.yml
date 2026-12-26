@@ -256,9 +256,9 @@ jobs:
       - name: Read the Xcode build number
         id: xcode
         run: echo "build=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
-      # Compilation cache keys embed absolute paths, and Xcode's prefix mapping does not remove
-      # them for this project, so DerivedData, the package checkouts, and the cache stay pinned
-      # under runner.temp. Moving any of them turns every cached compile into a miss.
+      # Compilation cache keys embed absolute paths, and this build passes no prefix maps (ADR-0026),
+      # so DerivedData, the package checkouts, and the cache stay pinned under runner.temp. Moving
+      # any of them turns every cached compile into a miss.
       - name: Restore package checkouts
         uses: actions/cache@v4
         with:
