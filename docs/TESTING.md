@@ -118,7 +118,8 @@ Local simulator builds share one compilation cache for the Swift package targets
 `~/Library/Developer/Xcode/DerivedData/WorkoutTracker.CompilationCache.noindex` (ADR-0026). `test-sim.sh`,
 `verify.sh`, `check-each-commit.sh`, and the `build-for-testing` line in `AGENTS.md` pass the settings in
 `scripts/compile-cache.sh`, whose prefix maps keep each worktree's paths out of the cache keys. A new
-worktree's first build then replays the packages, about 32 of its 361 CPU seconds. The app and test
+worktree's first build then replays the packages, about 32 of its 361 CPU seconds, and an
+edit that adds a member costs a median 39 instead of 31. The app and test
 targets stay uncached. `grep -c '^Cache hit' .build/test-sim/<stamp>-build.log` counts what a build
 replayed, and `WORKOUT_COMPILE_CACHE=0` builds without the cache.
 

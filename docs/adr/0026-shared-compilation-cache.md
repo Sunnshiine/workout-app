@@ -17,8 +17,19 @@ alternate inside one build slot. CPU seconds are what `scripts/dev-usage.sh reco
 | Packages cached | 319.0 (317.3 to 339.4) | 52.1 |
 
 Packages cached was cheaper in every round, by 18.3 to 43.9 CPU s, median 31.8. All 429 cacheable
-compiles hit. Small edits after the first build cost the same: 10 to 12 CPU s for a function body
-either way.
+compiles hit. Later edits give some of that back:
+
+| Edit in the fresh build's DerivedData, median CPU s | Nothing cached | Packages cached |
+|---|---|---|
+| One function body (2 runs) | 11.5 | 10.5 |
+| One member added to a type (7 runs) | 30.7 (27.3 to 31.1) | 39.0 (30.6 to 51.1) |
+
+We do not know why the member edit costs more. The metered worktrees ran about 3 builds after their first
+one, so at worst, with every one a member edit, about 25 of the 32 CPU s come back. With #1266's build
+settings on as well, the member edit cost 31.9 (28.5 to 33.8), so the two belong together.
+
+The rounds ran the same line from a benchmark script. `test-sim.sh` itself, in a new worktree and on another
+simulator than the run that filled the cache, hit 429 of 429 and took 332 CPU s.
 
 One worktree, one run per cell, at 1-minute loads of 10 to 80:
 
