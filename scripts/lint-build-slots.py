@@ -2,11 +2,11 @@
 """Fail on a heavy build a repo script starts outside a host-wide hostgate slot.
 
 Scans every shell script under scripts/ and .agents/skills/ (a .sh file, or a file whose first line
-names bash, sh or zsh). A heavy build is one that compiles: swift build, swift test or swift run
-without --skip-build, and an xcodebuild build, build-for-testing, test or archive. An xcodebuild
-test-without-building only runs tests and takes no slot. Running a .swift file by path, or through
-swift FILE.swift, compiles it with swift-frontend too, so it counts: a literal path, or a $name or
-${name} the same file assigns a value ending in .swift. Each one must follow scripts/build-slot.sh
+names bash, sh or zsh). A heavy build is one that compiles or runs the swift test suite: swift build,
+swift test (with --skip-build too, ADR-0020), swift run without --skip-build, and an xcodebuild build,
+build-for-testing, test or archive. The test-without-building action takes no slot. Running a
+.swift file by path, or through swift FILE.swift, compiles it with swift-frontend too, so it counts: a
+literal path, or a $name or ${name} the same file assigns a value ending in .swift. Each one must follow scripts/build-slot.sh
 or sim-lock.sh's with_build_slot in the same simple command, which run it through `hostgate run`.
 A by-path call that must run outside a slot is listed in BY_PATH_EXCEPTIONS with its reason.
 It reads scripts the way scripts/refuse-raw-builds.py reads a Bash command, with the same misses:
@@ -67,7 +67,7 @@ def is_shell_script(file: Path) -> bool:
 
 
 def heavy(argv: list[str]) -> bool:
-    """True when argv, which starts at a swift or xcodebuild program, compiles."""
+    """True when argv, which starts at a swift or xcodebuild program, needs a slot."""
     name = os.path.basename(argv[0])
     if name == "xcodebuild":
         if GUARD.xcodebuild_refusal(argv) is None:

@@ -19,7 +19,8 @@ is not, and neither is a split that produces functions without a name a reader w
 
 A test passes every time or it is a defect. `scripts/flake-hunt.sh [--repetitions N] [FILTER]` repeats
 `swift test` until a failure while busy loops hold every core, which surfaces a timing race within a few
-hundred repetitions. Run it on any test that awaits concurrent work before you commit that test.
+hundred repetitions. Run it on any test that awaits concurrent work before you commit that test. A hunt
+holds one of the host's two build slots until it ends (ADR-0020), so filter it to the tests in question.
 
 CI runs a narrower hunt on every pull request. After the gate, `scripts/flake-guard.sh` repeats each test
 whose lines the pull request changed, up to 20 times, on the products the gate built, while three busy
@@ -114,6 +115,17 @@ agent and simulator. Every build that takes a slot, through `scripts/build-slot.
 run after a `test-sim.sh` build takes no slot and has no row. An in-process subagent counts toward its parent's worktree, since it
 shares the parent's process.
 
+Local simulator builds share one compilation cache for the Swift package targets,
+`~/Library/Developer/Xcode/DerivedData/WorkoutTracker.CompilationCache.noindex` (ADR-0026). `test-sim.sh`,
+`verify.sh`, `check-each-commit.sh`, and the `build-for-testing` line in `AGENTS.md` pass the settings in
+`scripts/compile-cache.sh`, whose prefix maps keep each worktree's paths out of the cache keys. A new
+worktree's first build then replays the packages, about 32 of its 361 CPU seconds, and an
+edit that adds a member costs a median 39 instead of 31. The app and test
+targets stay uncached. `grep -c '^Cache hit' .build/test-sim/<stamp>-build.log` counts what a build
+replayed, and `WORKOUT_COMPILE_CACHE=0` builds without the cache. When every build fails with
+`CAS error ... cache poisoned`, a file in the cache is damaged. Build with `WORKOUT_COMPILE_CACHE=0` until
+no other build is running, then delete the cache directory.
+
 `scripts/lean-build.sh` holds two build settings that `test-sim.sh`, `verify.sh`, `check-each-commit.sh`,
 and the `build-for-testing` line in `AGENTS.md` share. The project's own targets write no index store,
 which no script reads, and `WorkoutTrackerTests` compiles in 6 batch jobs instead of one per core,
@@ -121,7 +133,10 @@ because each job type-checks its first Swift Testing macro from cold. Over five 
 2026-12-25 a worktree's first build went from a median 361 CPU seconds to 335, and an edit that
 adds a member from 31 to 33. It took 70 s of wall time against 58, because fewer jobs run at once. A build that
 passes other settings into the same DerivedData, as Xcode does, recompiles every target of the project,
-about 160 to 210 CPU seconds each way.
+about 160 to 210 CPU seconds each way. With the package cache's settings switched as well it is 215 to
+turn them on and 271 to turn them off. An existing worktree pays that on its first build after it
+merges both, and the shared DerivedData of verify's app cache pays it each time a worktree with the
+other settings builds there.
 
 ## AI-Generated Code Gate
 

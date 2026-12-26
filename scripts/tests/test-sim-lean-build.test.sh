@@ -7,7 +7,7 @@ set -uo pipefail
 printf '✔ Test run with 1 test in 1 suite passed after 0.001 seconds.\n** TEST EXECUTE SUCCEEDED **\n' >"$root/xcodebuild.log"
 STUB_LOG=$root/xcodebuild.log STUB_RC=0 STUB_OUT=$root/out STUB_SEEN=$root/seen HOME=$root/home PATH="$root/bin:$PATH" \
     "$repo/scripts/test-sim.sh" --sim "$sim" unit >"$root/out" 2>"$root/err" || cat "$root/err"
-got=$(grep -E '^[A-Z][A-Za-z_]*=' "$STUB_ARGS.build")
+got=$(grep -E '^[A-Z][A-Za-z_]*=' "$STUB_ARGS.build" | grep -vE '^(COMPILATION_CACHE|(SWIFT|CLANG)_.*PREFIX|WORKOUT_COMPILE_CACHE_)')
 # shellcheck disable=SC2016  # Xcode, not the shell, expands the $(...) macros per target
 want='CODE_SIGNING_ALLOWED=NO
 COMPILER_INDEX_STORE_ENABLE=$(WORKOUT_INDEX_STORE_$(PROJECT_NAME:c99extidentifier):default=Default)

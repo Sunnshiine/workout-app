@@ -58,6 +58,15 @@ for kind in parallel serial; do
 done
 
 fresh
+mkdir -p "$repo/scripts/a"
+add a/b.test.sh 'echo "a/b out"; exit 1'
+add a_b.test.sh 'sleep 0.5; echo "a_b out"'
+run
+expect "a/b and a_b keep their own output and status" \
+    "$status $(grep '^failed: ' "$root/out") $(last) $(group scripts/a/b.test.sh | sed -n 2p) $(group scripts/a_b.test.sh | sed -n 2p)" \
+    "1 failed: scripts/a/b.test.sh 2 script tests, 1 failed a/b out a_b out"
+
+fresh
 add tests/a.test.sh 'kill -KILL $PPID'
 add tests/b.test.sh 'exit 0'
 run

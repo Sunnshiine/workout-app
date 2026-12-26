@@ -6,6 +6,8 @@ script_dir=$(cd "$(dirname "$0")" && pwd)
 . "$script_dir/scratch-tree.sh"
 # shellcheck source=scripts/mutate-usage.sh
 . "$script_dir/mutate-usage.sh" || exit 2
+# shellcheck source=scripts/mutate-timeout.sh
+. "$script_dir/mutate-timeout.sh" || exit 2
 
 die() {
     echo "$1" >&2
@@ -186,60 +188,11 @@ one_line() {
 }
 read_log() { awk -v mode="$1" -v root="$scratch/" -f "$script_dir/test-log.awk" "$2"; }
 
-# close_fds=False keeps the slot lock on fd 8 in every child. SwiftPM runs the tests in a process
-# group of their own, so only a kill by session reaches them. The session's leader kills its session
-# when the wrapper dies, as it does when a harness SIGKILLs mutate.sh's process group.
-with_timeout_py='import os, signal, subprocess, sys, time
-
-def kill_session(sid):
-    for _ in range(50):
-        members = []
-        for line in subprocess.run(["ps", "-axo", "pid=,stat="], capture_output=True, text=True).stdout.splitlines():
-            pid, stat = line.split()
-            try:
-                if int(pid) != os.getpid() and not stat.startswith("Z") and os.getsid(int(pid)) == sid:
-                    members.append(int(pid))
-            except OSError:
-                pass
-        if not members:
-            return
-        for pid in members:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
-        time.sleep(0.05)
-
-def exit_like(rc):
-    sys.exit(128 - rc if rc < 0 else rc)
-
-if sys.argv[1] == "--session-of":
-    child = subprocess.Popen(sys.argv[3:], close_fds=False)
-    while True:
-        try:
-            exit_like(child.wait(timeout=0.2))
-        except subprocess.TimeoutExpired:
-            if os.getppid() != int(sys.argv[2]):
-                kill_session(os.getpid())
-                sys.exit(137)
-
-leader = subprocess.Popen([sys.executable, "-c", os.environ["WITH_TIMEOUT_PY"], "--session-of", str(os.getpid())] + sys.argv[2:],
-                          start_new_session=True, close_fds=False)
-def stop(*_):
-    kill_session(leader.pid)
-    sys.exit(124)
-for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-    signal.signal(s, stop)
-try:
-    rc = leader.wait(timeout=max(1, int(sys.argv[1])))
-except subprocess.TimeoutExpired:
-    stop()
-exit_like(rc)'
-with_timeout() { WITH_TIMEOUT_PY=$with_timeout_py python3 -c "$with_timeout_py" "$@"; }
-
+# Sets result, tests, killers, reason, and took: the check's seconds, without its wait for a slot
+# except under --sim, whose wait test-sim.sh does not report.
 run_check() {
-    local log=$1 build_only=${2:-} rc=0 test_log start=$SECONDS limit=$limit on_timeout=timeout
-    result="" tests=0 killers="" reason=""
+    local log=$1 build_only=${2:-} rc=0 test_log steps start=$SECONDS limit=$limit on_timeout=timeout
+    result="" tests=0 killers="" reason="" took=0
     if [ -n "$budget" ] && [ $((budget - SECONDS)) -lt "$limit" ]; then
         limit=$((budget - SECONDS)) on_timeout=late
         if [ "$limit" -le 0 ]; then
@@ -249,6 +202,7 @@ run_check() {
     fi
     if [ -n "$sim" ]; then
         with_timeout "$limit" "$scratch/scripts/test-sim.sh" --sim "$sim" "${selections[@]}" </dev/null >"$log.stdout" 2>"$log.stderr" || rc=$?
+        took=$((SECONDS - start))
         cat "$log.stdout" "$log.stderr" >"$log"
         if [ $rc = 124 ]; then
             result=$on_timeout reason="timed out after ${limit}s"
@@ -276,22 +230,30 @@ run_check() {
             reason=$(cat "$log.stderr")
             return
         fi
-        # The slot wait counts against neither the build's limit nor the tests' share of it.
-        rm -f "$log.admitted"
-        (cd "$scratch" && "$script_dir/build-slot.sh" --as mutate.sh sh -c 'date +%s >"$0" && exec "$@"' "$log.admitted" \
-            env WITH_TIMEOUT_PY="$with_timeout_py" python3 -c "$with_timeout_py" "$limit" swift build --build-tests) </dev/null >"$log" 2>&1 || rc=$?
+        rm -f "$log.admitted" "$log.built"
+        # The build and the tests are metered apart, under their own names.
+        # shellcheck disable=SC2016
+        steps='"$DEV_USAGE" record "swift build" -- swift build --build-tests && touch "$0.built"'
+        # shellcheck disable=SC2016
+        [ -n "$build_only" ] || steps=$steps' && exec "$DEV_USAGE" record "swift test" -- swift test --skip-build "$@" 2>"$0.stderr"'
+        # One slot and one limit cover the build and its tests, and the limit starts once the slot is
+        # held, so a wait for it counts against neither. hostgate closes fd 8, so the command opens the
+        # scratch lock again: scratch_claim finds a dead run's leftovers by that open file.
+        # shellcheck disable=SC2016
+        (cd "$scratch" && WITH_TIMEOUT_PY=$with_timeout_py DEV_USAGE=$script_dir/dev-usage.sh "$script_dir/build-slot.sh" --as mutate.sh --unmetered \
+            sh -c 'exec 8>>"$1" && shift && date +%s >"$0.admitted" && exec python3 -c "$WITH_TIMEOUT_PY" "$@"' \
+            "$log" "$locks/${scratch##*/}.lock" "$limit" sh -c "$steps" "$log" ${swift_filters[@]+"${swift_filters[@]}"}) \
+            </dev/null >"$log" 2>&1 || rc=$?
         if [ ! -f "$log.admitted" ]; then
             result=busy
             reason=$(tail -1 "$log")
             return
         fi
-        start=$((SECONDS - ($(date +%s) - $(cat "$log.admitted"))))
+        took=$(($(date +%s) - $(cat "$log.admitted")))
         if [ $rc = 0 ] && [ -n "$build_only" ]; then
             result=pass
             return
-        elif [ $rc = 0 ]; then
-            (cd "$scratch" && with_timeout $((limit - (SECONDS - start))) swift test --skip-build ${swift_filters[@]+"${swift_filters[@]}"}) \
-                </dev/null >>"$log" 2>"$log.stderr" || rc=$?
+        elif [ -f "$log.built" ]; then
             cat "$log.stderr" >>"$log"
         elif [ $rc != 124 ]; then
             result=nocompile
@@ -339,9 +301,9 @@ if [ $runnable -gt 0 ]; then
         echo "scratch: $scratch at ${head:0:8} + your uncommitted changes"
     fi
 
-    limit=${MUTATE_TIMEOUT:-1800} start=$SECONDS
+    limit=${MUTATE_TIMEOUT:-1800}
     run_check "$run/baseline.log"
-    limit=${MUTATE_TIMEOUT:-$((5 * (SECONDS - start) > 120 ? 5 * (SECONDS - start) : 120))}
+    limit=${MUTATE_TIMEOUT:-$((5 * took > 120 ? 5 * took : 120))}
     if [ "$result" = busy ]; then
         echo "$reason" >&2
         exit 75

@@ -108,12 +108,13 @@ refuse_stuck_build() {
 xcodebuild_build() {
   local derived=() rc=0
   [ -z "$2" ] || derived=(-derivedDataPath "$2")
+  . "$repo/scripts/compile-cache.sh"
   . "$repo/scripts/lean-build.sh"
   mkdir -p "$(dirname "$3")"
   rm -f "$3"
   with_build_slot --log "$3" xcodebuild build -project "$1" -scheme WorkoutTracker -destination "platform=iOS Simulator,id=$sim" \
     ${derived[@]+"${derived[@]}"} -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO \
-    "${lean_build_settings[@]}" || rc=$?
+    ${compile_cache_settings[@]+"${compile_cache_settings[@]}"} "${lean_build_settings[@]}" || rc=$?
   [ $rc != 75 ] || [ -e "$3" ] || exit 75
   [ $rc = 0 ] || { grep -E "error:|BUILD FAILED" "$3" | head -20 >&2; echo "build log: $3" >&2; return 65; }
 }

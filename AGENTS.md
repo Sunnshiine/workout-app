@@ -77,9 +77,9 @@ scripts/test-sim.sh unit                          # simulator suites from one bu
 scripts/test-sim.sh --sim <UDID> unit              # name the simulator of the Simlock lease you hold; without --sim a run uses that lease anyway
 scripts/test-sim.sh --no-build WorkoutTrackerUITests/WorkoutTrackerUISmokeTests/testCurrentSessionLogsFirstSetAndAdvancesActiveSet
 scripts/tests-for.py App/Views/ActiveSetCard.swift  # test-sim.sh IDs of the suites covering a file, or a test function's full ID; no argument: this branch's files
-. scripts/lean-build.sh && scripts/build-slot.sh xcodebuild build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker \
+. scripts/compile-cache.sh && . scripts/lean-build.sh && scripts/build-slot.sh xcodebuild build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker \
   -destination 'generic/platform=iOS Simulator' \
-  -skipPackagePluginValidation -skipMacroValidation "${lean_build_settings[@]}"   # the app and every test bundle, with test-sim.sh's build settings so neither rebuilds the other's; boots and runs nothing
+  -skipPackagePluginValidation -skipMacroValidation "${compile_cache_settings[@]}" "${lean_build_settings[@]}"   # the app and every test bundle, with test-sim.sh's build settings; boots and runs nothing
 scripts/flake-hunt.sh --repetitions 1000 SyncCoordinatorTests   # repeat a concurrent test under load
 scripts/changed-tests.sh                           # the tests this branch changed; what CI's flake guard repeats under load
 scripts/mutate.sh --diff origin/main                # mutants on your changed lines, run in a scratch tree; --sim <UDID> reaches App/

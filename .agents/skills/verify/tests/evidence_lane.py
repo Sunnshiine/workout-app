@@ -19,6 +19,14 @@ def built_app(home, code):
     return app
 
 
+def cache_settings(home):
+    """The settings scripts/compile-cache.sh adds to every local build (ADR-0026), as a call string tail."""
+    done = subprocess.run(["bash", "-c", '. "$1"; printf " %s" "${compile_cache_settings[@]}"', "_",
+                           str(REPO / "scripts" / "compile-cache.sh")], env=dict(os.environ, HOME=str(home)),
+                          stdout=subprocess.PIPE, universal_newlines=True, check=True)
+    return done.stdout
+
+
 def lean_settings():
     """The settings scripts/lean-build.sh adds to every local build, as a call string tail."""
     done = subprocess.run(["bash", "-c", '. "$1"; printf " %s" "${lean_build_settings[@]}"', "_",

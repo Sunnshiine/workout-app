@@ -8,6 +8,8 @@
 # --cause is for a run that failed: when the summary names no failing test, it also prints the
 # first 20 error: lines of the log that the summary lacks, or the last 40 lines when the log has none.
 set -uo pipefail
+# In a UTF-8 locale macOS's awk aborts on a log byte that is not UTF-8.
+export LC_ALL=C
 
 cause=
 if [ "${1:-}" = --cause ]; then

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# script-tests: serial, because it times runs against a 4 s stall window.
 set -uo pipefail
 
 # shellcheck source=scripts/tests/test-sim-harness.sh
@@ -43,6 +44,20 @@ no test was running; the log's last lines show where it stood"
 printf '%s\n' "◇ Test run started." "◇ Test slowSuite() started." >"$root/xcodebuild.log"
 run STUB_DRIP=10 STUB_DRIP_LINE='◇ Test t%d() started.' STUB_RC=65
 expect "a run that outlasts the window while tests keep starting is not stopped" "$status $(grep -c '^stopped xcodebuild' "$root/err")" "65 0"
+
+printf '%s\n' "◇ Test run started." $'a byte that is not UTF-8: \xff' "◇ Test logsASet() started." >"$root/xcodebuild.log"
+run LC_ALL=en_US.UTF-8 STUB_DRIP=10 STUB_DRIP_LINE='◇ Test t%d() started.' STUB_RC=65
+expect "a log byte that is not UTF-8 does not make a run whose tests keep starting look stalled" "$status $(grep -c '^stopped xcodebuild' "$root/err")" "65 0"
+run LC_ALL=en_US.UTF-8 STUB_SPIN=120
+expect "a stalled run whose log holds such a byte still names the hung test" "$status $(err)" \
+    "79 $stopped
+started and never finished:
+  logsASet()"
+
+printf '%s\n' $'a byte that is not UTF-8: \xff' "◇ Test run started." "Test Suite 'All tests' passed at 2026-11-10 10:00:00.000." \
+    "✔ Test run with 2 tests in 1 suite passed after 0.100 seconds." >"$root/xcodebuild.log"
+run LC_ALL=en_US.UTF-8
+expect "a passing run whose log holds such a byte passes" "$status" "0"
 
 printf '%s\n' "◇ Test run started." "Test Suite 'All tests' passed at 2026-11-10 10:00:00.000." \
     "✔ Test run with 2 tests in 1 suite passed after 0.100 seconds." >"$root/xcodebuild.log"

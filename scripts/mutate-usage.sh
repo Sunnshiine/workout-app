@@ -57,7 +57,8 @@ primary checkout's .build/scratch/.
   --budget S     starts no mutant once the run is S seconds old, stops the one still running, and
                  lists both as not run. The flake recheck of the kills then gets until S + 90; if it
                  needs longer, the summary says the kills were not rechecked. A baseline that
-                 outlasts S exits 2. A wait for a build slot can overrun S.
+                 outlasts S exits 2. A wait for a build slot uses up S for the mutants after it but
+                 never shortens the check that waited, so it can overrun S.
   --filter SEL   the tests that judge each mutant; repeatable. Without --sim: swift test --filter
                  SEL (default the whole suite). With --sim: unit, visual, ui, or a test-sim.sh
                  TEST-ID; a bare suite name means WorkoutTrackerTests/SUITE (default unit).

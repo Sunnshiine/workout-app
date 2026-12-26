@@ -4,9 +4,10 @@
 # $idle_mark from test-sim.sh, and signals through same-process.sh.
 
 # True once every selected bundle printed its end line: XCTest's top suite for each, and Swift Testing's
-# run for each that has Swift Testing tests.
+# run for each that has Swift Testing tests. Every awk that reads the log runs in the C locale, because in a
+# UTF-8 one macOS's awk aborts on a byte that is not UTF-8.
 tests_ended() {
-  awk -v xctest="$xctest_ends" -v swift="$swift_testing_ends" '
+  LC_ALL=C awk -v xctest="$xctest_ends" -v swift="$swift_testing_ends" '
     { gsub(/\033\[[0-9;]*m/, ""); sub("^\342\200\213", "") }
     /^Test Suite \047(All|Selected) tests\047 (passed|failed)/ { x++ }
     /Test run with .* (passed|failed) after/ { s++ }
@@ -59,7 +60,7 @@ watch_run() {
   trap '[ -z "$nap" ] || signal_same TERM "$nap" "$nap_stamp"; exit 0' TERM
   while sleep "$WORKOUT_TEST_IDLE_POLL_SECONDS" & nap=$! nap_stamp=$(proc_stamp $!); wait "$nap"; nap=''; same_process "$pid" "$born"; do
     if ! tests_ended; then
-      seen=$(awk -v mode=events -f "$repo/scripts/test-log.awk" "$log")
+      seen=$(LC_ALL=C awk -v mode=events -f "$repo/scripts/test-log.awk" "$log")
       quiet=$((quiet + WORKOUT_TEST_IDLE_POLL_SECONDS))
       [ "$seen" = "$events" ] || events=$seen quiet=0
       [ "$quiet" -lt "$WORKOUT_TEST_STALL_SECONDS" ] || stop_marked "$stall_mark" "$pid" "$born"

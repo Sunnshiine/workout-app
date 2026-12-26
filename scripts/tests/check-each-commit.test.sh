@@ -98,17 +98,19 @@ FAIL  $c6  spm-build Ns  spm-test ✘  xcode-bft -  add a failing test
 3 of 6 commits failed
 "
 expect "the logs sit under the caller's .build/check-each-commit" "${logs%/*}" "$repo/.build/check-each-commit"
+# shellcheck source=scripts/compile-cache.sh
+. "$script_dir/../compile-cache.sh"
 # shellcheck source=scripts/lean-build.sh
 . "$script_dir/../lean-build.sh"
-expect "xcodebuild builds for testing on a generic simulator destination, with the lean build settings" "$(sort -u "$STUB_XCODE_SEEN")" \
-    "build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker -destination generic/platform=iOS Simulator -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO ${lean_build_settings[*]}"
+expect "xcodebuild builds for testing on a generic simulator destination, with the shared build settings" "$(sort -u "$STUB_XCODE_SEEN")" \
+    "build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker -destination generic/platform=iOS Simulator -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO ${compile_cache_settings[*]} ${lean_build_settings[*]}"
 expect "the caller's HEAD and status never change while commits build" "$(sort -u "$STUB_WATCH")" "$(sort -u <<<"$before")"
 expect "the caller's uncommitted edit is still there after the run" "$(git -C "$repo" status --porcelain; git -C "$repo" rev-parse HEAD)" "$before"
 expect "every step that runs takes one hostgate slot, once per commit" \
-    "$(sed -E 's/^label=([^ ]*) .* record ([^ ]*) ([^ ]*) -- .*/\1 \2 \3/' "$FAKE_HOSTGATE_LOG" | sort | uniq -c)" \
-    "   6 workout-app:check-each-commit.sh swift build
-   5 workout-app:check-each-commit.sh swift test
-   4 workout-app:check-each-commit.sh xcodebuild build-for-testing"
+    "$(sed -E 's/^label=([^ ]*) wait=[^ ]* (nested=[^ ]*) .* record ([^ ]*) ([^ ]*) -- .*/\1 \2 \3 \4/' "$FAKE_HOSTGATE_LOG" | sort | uniq -c)" \
+    "   6 workout-app:check-each-commit.sh nested=no swift build
+   5 workout-app:check-each-commit.sh nested=no swift test
+   4 workout-app:check-each-commit.sh nested=no xcodebuild build-for-testing"
 
 mv "$root/bin/hostgate" "$root/hostgate.off"
 (cd "$repo" && PATH=$(printf '%s' "$PATH" | tr ':' '\n' | while IFS= read -r d; do [ -x "$d/hostgate" ] || printf '%s:' "$d"; done | sed 's/:$//') \
