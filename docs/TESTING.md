@@ -118,8 +118,8 @@ shares the parent's process.
 and the `build-for-testing` line in `AGENTS.md` share. The project's own targets write no index store,
 which no script reads, and `WorkoutTrackerTests` compiles in 6 batch jobs instead of one per core,
 because each job type-checks its first Swift Testing macro from cold. Over five alternating rounds on
-2026-12-25 a worktree's first build went from a median 361 CPU seconds to 335, and small edits after it
-cost the same. It took 70 s of wall time against 58, because fewer jobs run at once. A build that
+2026-12-25 a worktree's first build went from a median 361 CPU seconds to 335, and an edit that
+adds a member from 31 to 33. It took 70 s of wall time against 58, because fewer jobs run at once. A build that
 passes other settings into the same DerivedData, as Xcode does, recompiles every target of the project,
 about 160 to 210 CPU seconds each way.
 
