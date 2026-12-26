@@ -100,8 +100,10 @@ FAIL  $c6  spm-build Ns  spm-test ✘  xcode-bft -  add a failing test
 expect "the logs sit under the caller's .build/check-each-commit" "${logs%/*}" "$repo/.build/check-each-commit"
 # shellcheck source=scripts/compile-cache.sh
 . "$script_dir/../compile-cache.sh"
-expect "xcodebuild builds for testing on a generic simulator destination, packages on the shared compilation cache" "$(sort -u "$STUB_XCODE_SEEN")" \
-    "build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker -destination generic/platform=iOS Simulator -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO ${compile_cache_settings[*]}"
+# shellcheck source=scripts/lean-build.sh
+. "$script_dir/../lean-build.sh"
+expect "xcodebuild builds for testing on a generic simulator destination, with the shared build settings" "$(sort -u "$STUB_XCODE_SEEN")" \
+    "build-for-testing -project WorkoutTracker.xcodeproj -scheme WorkoutTracker -destination generic/platform=iOS Simulator -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO ${compile_cache_settings[*]} ${lean_build_settings[*]}"
 expect "the caller's HEAD and status never change while commits build" "$(sort -u "$STUB_WATCH")" "$(sort -u <<<"$before")"
 expect "the caller's uncommitted edit is still there after the run" "$(git -C "$repo" status --porcelain; git -C "$repo" rev-parse HEAD)" "$before"
 expect "every step that runs takes one hostgate slot, once per commit" \

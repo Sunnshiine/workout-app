@@ -30,7 +30,7 @@ class AppCache(Lane):
             "xcodebuild build -project {c}/slot/src/WorkoutTracker.xcodeproj -scheme WorkoutTracker "
             "-destination platform=iOS Simulator,id={sim} -derivedDataPath {c}/slot/dd -skipPackagePluginValidation "
             "-skipMacroValidation CODE_SIGNING_ALLOWED=NO".format(c=self.cache, a=self.a, sim=self.sim)
-            + cache_settings(self.tmp / "home")])
+            + cache_settings(self.tmp / "home") + lean_settings()])
         self.assertEqual(self.entries(), [self.a, self.a + ".lock", "logs", "slot", "slot.lock"],
                          "the abbreviated SHA keys the full one, and the build slot stays for the next commit")
         self.assertEqual((self.cache / self.a / "WorkoutTracker.app" / "verify-stamp").read_text(),

@@ -27,6 +27,14 @@ def cache_settings(home):
     return done.stdout
 
 
+def lean_settings():
+    """The settings scripts/lean-build.sh adds to every local build, as a call string tail."""
+    done = subprocess.run(["bash", "-c", '. "$1"; printf " %s" "${lean_build_settings[@]}"', "_",
+                           str(REPO / "scripts" / "lean-build.sh")],
+                          stdout=subprocess.PIPE, universal_newlines=True, check=True)
+    return done.stdout
+
+
 def fake_checkout(root):
     checkout = root / "checkout"
     link_checkout(checkout)

@@ -10,7 +10,7 @@ build_settings() {
     printf '✔ Test run with 1 test in 1 suite passed after 0.001 seconds.\n** TEST EXECUTE SUCCEEDED **\n' >"$root/xcodebuild.log"
     STUB_LOG=$root/xcodebuild.log STUB_RC=0 STUB_OUT=$root/out STUB_SEEN=$root/seen HOME=$root/home PATH="$root/bin:$PATH" \
         "$repo/scripts/test-sim.sh" --sim "$sim" unit >"$root/out" 2>"$root/err" || { echo "test-sim.sh failed: $(cat "$root/err")"; return; }
-    grep -E '^[A-Z][A-Za-z_]*=' "$STUB_ARGS.build" | sort
+    grep -E '^[A-Z][A-Za-z_]*=' "$STUB_ARGS.build" | grep -vE '^(COMPILER_INDEX_STORE_ENABLE|OTHER_SWIFT_FLAGS|WORKOUT_(INDEX_STORE|SWIFT_FLAGS)_)' | sort
 }
 want=$(sort <<WANT
 CODE_SIGNING_ALLOWED=NO

@@ -66,7 +66,8 @@ One worktree, one run per cell, at 1-minute loads of 10 to 80:
   `~/Library/Developer/Xcode/DerivedData/WorkoutTracker.CompilationCache.noindex`, one per host. Xcode's
   default CAS holds other projects' entries, and our size limit would prune them. The dot keeps it out of
   the `WorkoutTracker-*` globs the scripts use to find and prune a worktree's DerivedData.
-- **The cache is capped at 2 GB.** One cold fill takes 0.5 GB. Xcode collects old generations itself.
+- **The cache's size limit is 2 GB, and the limit is soft.** One cold fill takes 0.5 GB. Xcode collects old
+  generations itself, and in a trial with a 300 MB limit the cache settled at 824 MB.
 
 ## Why a hit is never stale
 
@@ -99,4 +100,9 @@ for byte. The Swift objects differ, and in the 23 we compared by section (Jinja 
   23 to 28 CPU s to turn them on and 55 to 57 to turn them off. The `build-for-testing` line in
   `AGENTS.md` passes them for that reason. Xcode does not.
 - CI is unchanged. It caches every target with no maps and pins its paths under `runner.temp`.
-- Deleting the CAS costs one cold build. Concurrent builds share it safely.
+- Deleting the CAS costs one cold build, and the next build in each existing DerivedData recompiles too:
+  21 CPU s with no edit, 206 with an app edit, in one run each without #1266's settings. Concurrent builds share it safely.
+- A truncated CAS file can fail every build that uses the cache, until the cache is deleted or
+  `WORKOUT_COMPILE_CACHE=0` is set. A damaged index says `CAS error ... cache poisoned`, and a damaged data
+  file `CAS operation failed: not a compile job result`. Builds killed partway or stopped by a full disk
+  did not damage it.
