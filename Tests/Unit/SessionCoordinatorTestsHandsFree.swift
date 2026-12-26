@@ -222,16 +222,17 @@ func makeHandsFreeFixture(
 }
 
 @MainActor
-@Test func aRequestThatArrivesWhileTheSignInRestoresListensAndLogsOnceTheRestoreSignsIn() async throws {
+@Test func aRequestThatArrivesBeforeGoogleAnswersForTheSavedSignInListensAndLogs() async throws {
     let settings = SettingsStore(defaults: .inMemory())
     settings.setSpreadsheet(id: "SHEET123", title: "Training Log")
+    let saved = SavedSignIn(provider: ScriptedGoogle(holding: true), settings: settings)
     let session = makeCoordinatorSession()
     let fixture = makeHandsFreeFixture(showing: nil, current: session, requested: false)
-    let reportOnboardingAsRootViewDoes = { fixture.entry.reportOnboarding(isShown: settings.needsOnboarding) }
+    let reportOnboardingAsRootViewDoes = { fixture.entry.reportOnboarding(isShown: !settings.isConfigured) }
     reportOnboardingAsRootViewDoes()
 
     fixture.entry.deliver(.dictateCurrentSet)
-    settings.isSignedIn = true
+    await saved.restore()
     reportOnboardingAsRootViewDoes()
     fixture.show(session)
 

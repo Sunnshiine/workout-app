@@ -254,7 +254,7 @@ private let logged235 = SetLog(weight: .pounds(235), reps: 5, rpe: .seven)
     #expect(harness.liveActivity.readbacks.isEmpty, "nothing listened")
     #expect(harness.dictation.state == .idle)
     #expect(try harness.app.sync.fetchPendingWriteRecords().isEmpty)
-    #expect(harness.signIn.restores == 0, "nothing to flush")
+    #expect(harness.background.flushing == nil, "nothing to flush")
 }
 
 @MainActor
@@ -275,7 +275,7 @@ private let logged235 = SetLog(weight: .pounds(235), reps: 5, rpe: .seven)
     #expect(harness.liveActivity.readbacks.isEmpty, "nothing listened")
     #expect(harness.dictation.state == .idle)
     #expect(try harness.app.sync.fetchPendingWriteRecords().count == queued, "nothing written")
-    #expect(harness.signIn.restores == 0, "nothing to flush")
+    #expect(harness.background.flushing == nil, "nothing to flush")
 }
 
 private func restContent(toward target: LiveActivityRestTarget) -> LiveActivityRestContent {

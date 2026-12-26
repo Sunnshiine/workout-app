@@ -3,29 +3,9 @@ import GoogleSignIn
 
 @MainActor
 enum GoogleAuth {
-    static let scope = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive.metadata.readonly"
-    ]
-
-    static func restorePreviousSignIn() async -> Bool {
-        await withCheckedContinuation { cont in
-            GIDSignIn.sharedInstance.restorePreviousSignIn { user, _ in
-                guard let user else {
-                    cont.resume(returning: false)
-                    return
-                }
-
-                guard hasRequiredScopes(user.grantedScopes) else {
-                    GIDSignIn.sharedInstance.signOut()
-                    cont.resume(returning: false)
-                    return
-                }
-
-                cont.resume(returning: true)
-            }
-        }
-    }
+    /// The app's one saved sign-in, which every token waits on. Nil under a fixture launch, which
+    /// signs nobody in.
+    static var saved: SavedSignIn?
 
     enum SignInOutcome {
         case signedIn
@@ -34,27 +14,47 @@ enum GoogleAuth {
     }
 
     static func signIn(presenting vc: UIViewController) async -> SignInOutcome {
-        do {
-            try await GIDSignIn.sharedInstance.signIn(withPresenting: vc, hint: nil, additionalScopes: scope)
-            return .signedIn
-        } catch let error as GIDSignInError where error.code == .canceled {
-            return .canceled
-        } catch {
-            return .failed
+        guard let saved else { return .failed }
+        return await saved.signIn {
+            do {
+                try await GIDSignIn.sharedInstance.signIn(
+                    withPresenting: vc,
+                    hint: nil,
+                    additionalScopes: SavedSignIn.requiredScopes
+                )
+                return .signedIn
+            } catch let error as GIDSignInError where error.code == .canceled {
+                return .canceled
+            } catch {
+                return .failed
+            }
         }
     }
 
     static func signOut() { GIDSignIn.sharedInstance.signOut() }
 
-    static func hasRequiredScopes(_ grantedScopes: [String]?) -> Bool {
-        guard let grantedScopes else { return false }
-        return Set(scope).isSubset(of: Set(grantedScopes))
-    }
-
     /// A fresh access token, refreshing if needed.
     static func accessToken() async throws -> String {
-        guard let user = GIDSignIn.sharedInstance.currentUser else { throw SheetsError.notAuthorized }
-        let refreshed = try await user.refreshTokensIfNeeded()
-        return refreshed.accessToken.tokenString
+        guard let saved else { throw SheetsError.notAuthorized }
+        return try await saved.accessToken()
     }
+}
+
+@MainActor
+final class GoogleSignInProvider: SignInProvider {
+    private let google = GIDSignIn.sharedInstance
+
+    var holdsSignIn: Bool { google.hasPreviousSignIn() }
+    var isRestored: Bool { google.currentUser != nil }
+
+    func restore() async throws -> [String] {
+        try await google.restorePreviousSignIn().grantedScopes ?? []
+    }
+
+    func freshAccessToken() async throws -> String {
+        guard let user = google.currentUser else { throw SheetsError.notAuthorized }
+        return try await user.refreshTokensIfNeeded().accessToken.tokenString
+    }
+
+    func forget() { google.signOut() }
 }

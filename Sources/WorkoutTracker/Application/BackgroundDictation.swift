@@ -32,12 +32,6 @@ protocol DictationLiveActivityAdapter: AnyObject {
     func endRest() async
 }
 
-/// Restores the Google sign-in that a launch with no scene never did.
-@MainActor
-protocol SignInRestoring: AnyObject {
-    func restorePreviousSignIn() async -> Bool
-}
-
 /// A Dictation run from the Action button, a control, or Siri with the app closed or the phone
 /// locked. It listens for the Current Session's active Set, the one the card would, writes through
 /// the facade, reads back on the Live Activity, and flushes. Every decision lives here; the intent
@@ -102,14 +96,13 @@ final class BackgroundDictation {
         focus: ActiveSetFocusManager,
         restTimer: RestTimer,
         liveActivity: any DictationLiveActivityAdapter,
-        signIn: any SignInRestoring,
         clock: any ListeningClock
     ) {
         self.app = app
         self.dictation = dictation
         self.focus = focus
         self.liveActivity = liveActivity
-        writes = HeadlessWrites(app: app, focus: focus, restTimer: restTimer, signIn: signIn, clock: clock)
+        writes = HeadlessWrites(app: app, focus: focus, restTimer: restTimer, clock: clock)
     }
 
     func run() async -> Outcome {

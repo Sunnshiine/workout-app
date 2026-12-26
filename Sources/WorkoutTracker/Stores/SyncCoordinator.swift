@@ -11,7 +11,7 @@ final class SyncCoordinator {
     private(set) var outcome: SyncOutcome = .clear
 
     private let client: any SheetsClient
-    private let context: ModelContext
+    let context: ModelContext
     private let sheetWritePlanner: SheetWritePlanner
     private let lastPerformed: any LastPerformedIndexing
     private let historyFill: ExerciseHistoryFill?
@@ -21,6 +21,9 @@ final class SyncCoordinator {
     private(set) var inFlightHistoryFill: Task<ExerciseHistoryFill.Outcome, Never>?
     private var activeSyncCount = 0
     private var activePendingWriteFlushCount = 0
+    private var lastFlush: Task<SyncOutcome, Never>?
+    /// The flush that has yet to read the queue. Every request made meanwhile shares it.
+    private var waitingFlush: (spreadsheetId: String, task: Task<SyncOutcome, Never>)?
 
     func hasPendingWrites() throws -> Bool {
         guard activePendingWriteFlushCount == 0 else {
@@ -80,10 +83,25 @@ final class SyncCoordinator {
         outcome = await flushQueue(spreadsheetId: spreadsheetId)
     }
 
+    /// Runs one flush at a time. Two at once would plan the same Set Log twice, and the later write
+    /// could put back a cell the Sheet already holds more Sets in (#702).
     private func flushQueue(spreadsheetId: String) async -> SyncOutcome {
         activePendingWriteFlushCount += 1
         defer { activePendingWriteFlushCount -= 1 }
 
+        if let waitingFlush, waitingFlush.spreadsheetId == spreadsheetId { return await waitingFlush.task.value }
+        let ahead = lastFlush
+        let flush = Task {
+            _ = await ahead?.value
+            waitingFlush = nil
+            return await sendQueue(spreadsheetId: spreadsheetId)
+        }
+        lastFlush = flush
+        waitingFlush = (spreadsheetId, flush)
+        return await flush.value
+    }
+
+    private func sendQueue(spreadsheetId: String) async -> SyncOutcome {
         let pending = pendingWriteFlushQueue()
         guard !pending.isEmpty else { return .clear }
 
@@ -232,26 +250,6 @@ extension SyncCoordinator {
     func fetchPendingWriteRecords() throws -> [PendingWrite] {
         let descriptor = FetchDescriptor<PendingWrite>(sortBy: [SortDescriptor(\.createdAt)])
         return try context.fetch(descriptor)
-    }
-
-    func fetchWriteTargetAuditRecords() throws -> [WriteTargetAuditEntry] {
-        var descriptor = FetchDescriptor<WriteTargetAuditEntry>(
-            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
-        )
-        descriptor.fetchLimit = WriteTargetAuditEntry.limit
-        return try context.fetch(descriptor)
-    }
-
-    func clearWriteTargetAuditLog() throws {
-        do {
-            for entry in try context.fetch(FetchDescriptor<WriteTargetAuditEntry>()) {
-                context.delete(entry)
-            }
-            try context.save()
-        } catch {
-            context.rollback()
-            throw error
-        }
     }
 
     fileprivate func flushPendingWrites(
@@ -436,54 +434,5 @@ extension SyncCoordinator {
         let snapshot = flushContext.planner.snapshot(for: sheetSnapshot)
         snapshots[tab] = snapshot
         return snapshot
-    }
-
-    func recordWriteTargetAudit(
-        for write: PendingWrite,
-        details: SheetWriteAuditDetails,
-        finalStatus: WriteTargetAuditStatus,
-        message: String?
-    ) {
-        context.insert(
-            WriteTargetAuditEntry(
-                recordedSession: write.recordedSession,
-                exerciseName: write.exercise.name.entered,
-                setIndex: write.setIndex,
-                column: write.column,
-                selectedA1Target: details.selectedA1Target,
-                rowScanDetails: details.rowScanDetails,
-                expectedCurrentValue: write.expectedCurrentValue,
-                currentValue: details.currentValue,
-                valueCheckOutcome: details.valueCheckOutcome,
-                finalStatus: finalStatus,
-                message: message
-            )
-        )
-        pruneWriteTargetAuditLog()
-    }
-
-    func recordWriteTargetAuditConflictWithoutPlanning(for write: PendingWrite, message: String) {
-        recordWriteTargetAudit(
-            for: write,
-            details: SheetWriteAuditDetails(
-                selectedA1Target: nil,
-                rowScanDetails: "Not evaluated: paired Set Log failed before this write was planned.",
-                currentValue: nil,
-                valueCheckOutcome: "Not checked because no target was selected."
-            ),
-            finalStatus: .conflict,
-            message: message
-        )
-    }
-
-    func pruneWriteTargetAuditLog() {
-        var descriptor = FetchDescriptor<WriteTargetAuditEntry>(
-            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
-        )
-        descriptor.fetchLimit = WriteTargetAuditEntry.limit + 1
-        guard let entries = try? context.fetch(descriptor), entries.count > WriteTargetAuditEntry.limit else { return }
-        for entry in entries.dropFirst(WriteTargetAuditEntry.limit) {
-            context.delete(entry)
-        }
     }
 }

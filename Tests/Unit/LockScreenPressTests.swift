@@ -20,7 +20,6 @@ private let logged235 = SetLog(weight: .pounds(235), reps: 5, rpe: .seven)
     #expect(try await harness.app.sheet(tab: nil).cells["K15"] == "235x5@7")
     #expect(try harness.app.sync.fetchPendingWriteRecords().isEmpty)
     #expect(harness.restTimer.interval != nil)
-    #expect(harness.signIn.restores == 1)
     let session = try #require(harness.app.workout.currentSession)
     #expect(harness.focus.activeSet(in: session)?.setID == secondSet)
     let rest = try #require(harness.liveActivity.islandReadbacks.last?.card)
@@ -122,7 +121,6 @@ private let logged235 = SetLog(weight: .pounds(235), reps: 5, rpe: .seven)
     #expect(harness.liveActivity.restContent == card)
     #expect(harness.liveActivity.islandReadbacks.count == 1)
     #expect(harness.liveActivity.readbacks.isEmpty)
-    #expect(harness.signIn.restores == 1)
     #expect(try harness.app.session(nil).exercises[0].sets[0].setLog == "235x5@7")
 }
 
@@ -268,7 +266,6 @@ func aPressThisBuildCannotReadWritesNothing(identity: String, reps: Int, rpe: St
         restTimer: harness.restTimer,
         liveActivity: harness.liveActivity,
         settle: RPEFaceSettle(),
-        signIn: harness.signIn,
         clock: ContinuousListeningClock()
     )
 
@@ -304,7 +301,6 @@ func aPressThisBuildCannotReadWritesNothing(identity: String, reps: Int, rpe: St
         restTimer: harness.restTimer,
         liveActivity: harness.liveActivity,
         settle: RPEFaceSettle(),
-        signIn: harness.signIn,
         clock: clock
     )
     let refusal = LiveActivityDictationContent.Readback.notLogged("The mic is listening. Say the Set")

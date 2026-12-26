@@ -259,18 +259,6 @@ final class WorkoutTrackerUISmokeTests: XCTestCase {
     }
 
     @MainActor
-    func testTheDictateLinkWhileTheSignInRestoresLogsTheSetOnceTheRestoreSignsIn() throws {
-        let app = launchWorkoutApp(fixture: .currentSession, options: [.lateSignIn], dictating: "235 for 5 at 7")
-        XCTAssertTrue(app.buttons["onboarding-connect-button"].appears(within: 3))
-
-        app.open(dictateLink)
-
-        XCTAssertTrue(app.buttons["onboarding-connect-button"].appears(within: 2), "the link lands while the sign-in restores")
-        XCTAssertTrue(app.buttons["Set 1, 235x5@7"].appears(within: 10), "the Set logs once the restore signs the athlete in")
-        XCTAssertTrue(app.staticTexts["Saved"].exists)
-    }
-
-    @MainActor
     private func launchCurrentSessionSmokeApp(options: [WorkoutUITestFixtureOption] = []) -> XCUIApplication {
         launchWorkoutApp(fixture: .currentSession, options: options)
     }

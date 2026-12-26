@@ -23,8 +23,7 @@ struct WorkoutTrackerApp: App {
         #if canImport(UserNotifications)
             RestNotificationCenterScheduler.shared.installForegroundDelegate()
         #endif
-        // swiftlint:disable:next force_try
-        let app = try! WorkoutApplication(environment: Self.launchEnvironment())
+        let app = Self.openApplication()
         _app = State(initialValue: app)
         metricKit = DictationMetricKit(journal: app.dictationJournal)
         let speech = Self.speech()
@@ -86,6 +85,17 @@ struct WorkoutTrackerApp: App {
                 liveActivity.end()
             }
         #endif
+    }
+
+    /// Opens the stores and the sign-in the phone holds, so the first frame knows both.
+    private static func openApplication() -> WorkoutApplication {
+        // swiftlint:disable:next force_try
+        let app = try! WorkoutApplication(environment: launchEnvironment())
+        #if DEBUG
+            if UITestFixture.isEnabled { return app }
+        #endif
+        GoogleAuth.saved = SavedSignIn(provider: GoogleSignInProvider(), settings: app.settings)
+        return app
     }
 
     private static func launchEnvironment() -> AppEnvironment {
@@ -154,23 +164,6 @@ struct WorkoutTrackerApp: App {
         return SetDictation.decisionDeadline
     }
 
-    /// Returns nil when there is no sign-in to write. A fixture launch already set it at init
-    /// unless it asks to sign in late, and a late sign-in cancelled during its wait writes nothing.
-    private static func restoreSignIn() async -> Bool? {
-        #if DEBUG
-            if UITestFixture.isEnabled {
-                guard UITestFixture.launch.signsInLate else { return nil }
-                do {
-                    try await Task.sleep(for: .seconds(3))
-                } catch {
-                    return nil
-                }
-                return true
-            }
-        #endif
-        return await GoogleAuth.restorePreviousSignIn()
-    }
-
     var body: some Scene {
         WindowGroup {
             launchedRoot
@@ -201,13 +194,7 @@ struct WorkoutTrackerApp: App {
                     GIDSignIn.sharedInstance.handle(url)
                 }
                 .task {
-                    guard let isSignedIn = await Self.restoreSignIn() else { return }
-                    // A restore hands back a sign-in the athlete already had, so it must not
-                    // animate. Only the athlete's own actions (a sheet commit, a manual sign-in,
-                    // Sign Out) play the onboarding handoff.
-                    withTransaction(\.disablesAnimations, true) {
-                        app.settings.isSignedIn = isSignedIn
-                    }
+                    await GoogleAuth.saved?.restore()
                 }
         }
         .modelContainer(app.container)

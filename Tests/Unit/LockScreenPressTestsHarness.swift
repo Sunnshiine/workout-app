@@ -16,7 +16,6 @@ extension BackgroundDictationHarness {
             restTimer: restTimer,
             liveActivity: liveActivity,
             settle: RPEFaceSettle(),
-            signIn: signIn,
             clock: clock
         )
     }

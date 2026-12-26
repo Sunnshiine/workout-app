@@ -29,7 +29,6 @@ Every flag but `-UITEST_DISABLE_LIVE_ACTIVITIES`, `-UITEST_END_LIVE_ACTIVITIES`,
 | `-UITEST_OFFLINE` | Switch | Makes the fixture Sheet read as Offline after the boot, so a log stays queued and the header reads `N unsynced`, until `verify.sh online` brings it back. |
 | `-UITEST_SLOW_SYNC` | Switch | Makes every tab list after the boot wait 20 seconds, so a sync stays in flight. |
 | `-UITEST_COACH_EDIT` | Value | Takes a cell and its new value as the next argument, as `K18=245x5@8`, and writes it to the Scenario's Block tab after the boot sync, as a coach editing the Sheet does. The next sync reads it, and a flush that finds it refuses the log it expected that cell to hold. A value with no A1 cell before an `=` stops the app. |
-| `-UITEST_LATE_SIGN_IN` | Switch | Restores the sign-in for 3 seconds after launch, showing onboarding meanwhile, then signs in, as restoring a Google sign-in does on a device. |
 | `-UITEST_CURRENT_SESSION_OVERRIDE` | Switch | Makes Week 1 Day 3 the Current Session when the Scenario gives it Exercises, as Full Block does; otherwise the Current Session stays. |
 | `-UITEST_MOVE_ON_CELEBRATION` | Switch | Requests the Move On Celebration for the Current Session. |
 | `-UITEST_APPEARANCE` | Value | Takes one of system, light, dark as the next argument and pins the appearance to it; any other value stops the app. |
