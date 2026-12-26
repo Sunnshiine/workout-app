@@ -18,7 +18,6 @@ Exercise|init|legacyLog|nil
 Exercise|init|order|number
 Haptic|transient|at|number
 HearReport|init|captions|nil
-HistoryFillCursor|init|updatedAt|now
 HoldToSkipButtonPresentation|init|canLog|bool
 LastPerformedLookupEntry|init|matchedName|nil
 LaunchFlag|memberwise|actsWithoutFixture|bool
@@ -103,4 +102,3 @@ WorkbookScenario|twoLineLift|firstLineLogs|nil
 WorkoutApplication|hear|paced|bool
 WorkoutTrackerApp.Speech|memberwise|caption|nil
 WriteTargetAuditEntry|init|createdAt|now
-|sortedHistoricalTabs|deeperThan|nil

@@ -6,9 +6,9 @@ import SwiftData
 ///
 /// A failed tab — a transient 429/5xx that outlasts the backoff budget, or any non-transient error —
 /// **halts** the run instead of skipping the tab, because a silent hole in the middle corrupts the
-/// coverage count. The deepest tab read before the halt is persisted as a cursor so the next run
-/// resumes from the tab just deeper than it; re-ingest is idempotent via `source` dedup, so the
-/// cursor only spares redundant reads. The cursor is cleared on a clean finish.
+/// coverage count. Each tab read is kept in a `HistoryFillCursor`, so no later run reads it again
+/// and the run after a halt starts at the tab that stopped it. Re-ingest is idempotent via `source`
+/// dedup, so losing the cursor costs only reads.
 @MainActor
 @Observable
 final class ExerciseHistoryFill {
@@ -35,16 +35,18 @@ final class ExerciseHistoryFill {
 
     /// How one run ended.
     enum Outcome: Equatable, Sendable {
-        /// No historical Block tabs, or a current Block with no Exercises. The cursor is untouched.
+        /// No historical Block tabs, or a current Block with no Exercises.
         case nothingToScan
         /// Every base name holds `ExerciseHistorySheetPresentation.entryLimit` entries. Zero tabs
         /// means coverage already held before any read.
         case coverageReached(tabsIngested: Int)
-        /// Every historical tab below the cursor was read without reaching coverage.
+        /// Every historical tab is on device without reaching coverage. Zero tabs means earlier runs
+        /// had read them all.
         case tabsExhausted(tabsIngested: Int)
-        /// A tab stopped the run. The cursor still names the deepest tab this run ingested, and
-        /// stays absent when the halt came before any tab landed.
+        /// A tab stopped the run. The cursor still names every tab this run ingested.
         case halted(tab: String, reason: HaltReason, tabsIngested: Int)
+        /// A later sync started its own run, which reads on from the tabs this one ingested.
+        case superseded(tabsIngested: Int)
     }
 
     /// Why a tab stopped the run.
@@ -63,67 +65,53 @@ final class ExerciseHistoryFill {
 
     private let client: any SheetsClient
     private let context: ModelContext
+    /// A sync never waits for the run it starts, so a run can outlast the application that built it,
+    /// as when the CLI exits. A fetch traps once the context's container is gone.
+    private let container: ModelContainer
     private let index: any LastPerformedIndexing
     private let backoff: SheetsBackoff
     /// The priority each tab's scan runs at off the main actor. The app keeps `.background`, so the
     /// fill yields to the athlete's work. Tests raise it, because a loaded host starves
     /// `.background` work for minutes (#899).
     private let scanPriority: TaskPriority
+    private let build: BuildIdentity
+    private var latestRun = 0
 
     init(
         client: any SheetsClient,
         context: ModelContext,
         index: any LastPerformedIndexing,
         backoff: SheetsBackoff = SheetsBackoff(),
-        scanPriority: TaskPriority = .background
+        scanPriority: TaskPriority = .background,
+        build: BuildIdentity = .current
     ) {
         self.client = client
         self.context = context
+        container = context.container
         self.index = index
         self.backoff = backoff
         self.scanPriority = scanPriority
+        self.build = build
     }
 
-    /// One traversal, awaitable. Safe to call again after any outcome: the cursor and `source`
-    /// dedup make a repeat converge on the same index.
+    /// One traversal, awaitable. Safe to call again after any outcome, or while an earlier run is
+    /// still reading: the later run takes over, and the earlier one ingests nothing more.
     func run(_ request: Request) async -> Outcome {
-        defer { progress = nil }
-        guard !scannableTabs(for: request).isEmpty else { return .nothingToScan }
-        guard !hasCoverage(for: request.baseNames) else {
-            clearCursor(spreadsheetId: request.spreadsheetId)
-            return .coverageReached(tabsIngested: 0)
-        }
+        latestRun += 1
+        let thisRun = latestRun
+        defer { if thisRun == latestRun { progress = nil } }
 
-        let tabsToScan = sortedHistoricalTabs(
-            from: request.tabTitles,
-            excluding: request.currentTab,
-            deeperThan: cursorTab(spreadsheetId: request.spreadsheetId)
-        )
-        var tabsIngested = 0
+        let alreadyRead = tabsAlreadyRead(for: request)
+        let historicalTabs = scannableTabs(for: request)
+        guard !historicalTabs.isEmpty else { return .nothingToScan }
+        guard !hasCoverage(for: request.baseNames) else { return .coverageReached(tabsIngested: 0) }
 
-        for tab in tabsToScan {
-            if case .halted(let reason) = await ingest(tab, spreadsheetId: request.spreadsheetId) {
-                return .halted(tab: tab, reason: reason, tabsIngested: tabsIngested)
-            }
-
-            advanceCursor(spreadsheetId: request.spreadsheetId, to: tab)
-            tabsIngested += 1
-            progress = Progress(tab: tab, tabsCompleted: tabsIngested, tabsToScan: tabsToScan.count)
-
-            if hasCoverage(for: request.baseNames) {
-                clearCursor(spreadsheetId: request.spreadsheetId)
-                return .coverageReached(tabsIngested: tabsIngested)
-            }
-        }
-
-        // Tabs exhausted without reaching coverage: a clean finish, so start fresh next run.
-        clearCursor(spreadsheetId: request.spreadsheetId)
-        return .tabsExhausted(tabsIngested: tabsIngested)
+        return await readTabs(historicalTabs.filter { !alreadyRead.contains($0) }, for: request, run: thisRun)
     }
 }
 
 extension ExerciseHistoryFill {
-    /// The historical tabs this request could read at all, before the cursor narrows them. Empty
+    /// The historical tabs this request could read at all, before the read ones are left out. Empty
     /// means there is nothing to scan: no historical Block tabs, or a Block with no Exercises.
     private func scannableTabs(for request: Request) -> [String] {
         guard !request.baseNames.isEmpty else { return [] }
@@ -140,23 +128,51 @@ extension ExerciseHistoryFill {
 
     private enum TabIngestion {
         case ingested
+        case superseded
         case halted(HaltReason)
     }
 
-    /// Scan off the main actor, then ingest on it. Anything short of `.ingested` halts the run.
-    private func ingest(_ tab: String, spreadsheetId: String) async -> TabIngestion {
-        let client = client
-        let backoff = backoff
-        let scan: TabScan
-        do {
-            scan = try await Task.detached(priority: scanPriority) {
-                try await Self.scan(tab: tab, spreadsheetId: spreadsheetId, client: client, backoff: backoff)
-            }.value
-        } catch {
-            return .halted(.unreadable)
+    /// Reads each tab in turn until coverage holds, a tab halts the run, or a later run takes over.
+    private func readTabs(_ tabsToScan: [String], for request: Request, run: Int) async -> Outcome {
+        var tabsIngested = 0
+
+        for tab in tabsToScan {
+            switch await readTab(tab, spreadsheetId: request.spreadsheetId, run: run) {
+            case .ingested: break
+            case .superseded: return .superseded(tabsIngested: tabsIngested)
+            case .halted(let reason): return .halted(tab: tab, reason: reason, tabsIngested: tabsIngested)
+            }
+
+            tabsIngested += 1
+            progress = Progress(tab: tab, tabsCompleted: tabsIngested, tabsToScan: tabsToScan.count)
+
+            if hasCoverage(for: request.baseNames) { return .coverageReached(tabsIngested: tabsIngested) }
         }
 
-        guard case .fetched(let occurrences) = scan else { return .halted(.retriesExhausted) }
+        return .tabsExhausted(tabsIngested: tabsIngested)
+    }
+
+    /// Ingests one tab, and marks it read unless Set Logs were queued for it. The queue is checked
+    /// before the read, because Set Logs that flush during it can be missing from what it returned.
+    private func readTab(_ tab: String, spreadsheetId: String, run: Int) async -> TabIngestion {
+        let awaitsQueuedWrites = hasQueuedWrites(for: tab)
+        let ingestion = await ingest(tab, spreadsheetId: spreadsheetId, run: run)
+        if case .ingested = ingestion, !awaitsQueuedWrites { markRead(tab, spreadsheetId: spreadsheetId) }
+        return ingestion
+    }
+
+    /// Scan off the main actor, then ingest on it. Anything short of `.ingested` halts the run.
+    private func ingest(_ tab: String, spreadsheetId: String, run: Int) async -> TabIngestion {
+        let client = client
+        let backoff = backoff
+        let scan = await Task.detached(priority: scanPriority) {
+            try await Self.scan(tab: tab, spreadsheetId: spreadsheetId, client: client, backoff: backoff)
+        }.result
+
+        // The later run may be another spreadsheet's, whose entries this tab's would overwrite.
+        guard run == latestRun else { return .superseded }
+        guard case .success(let tabScan) = scan else { return .halted(.unreadable) }
+        guard case .fetched(let occurrences) = tabScan else { return .halted(.retriesExhausted) }
 
         if !occurrences.isEmpty {
             do {
@@ -190,30 +206,54 @@ extension ExerciseHistoryFill {
         }
     }
 
-    private func cursorTab(spreadsheetId: String) -> String? {
-        cursor(spreadsheetId: spreadsheetId)?.deepestIngestedTab
+    /// The tabs this run can leave out, once the cursor names only tabs whose entries still stand.
+    ///
+    /// The current tab still changes on the Sheet, so it is read again when it next turns historical,
+    /// and so is a tab that was deleted and then added back.
+    private func tabsAlreadyRead(for request: Request) -> [String] {
+        dropCursors(exceptFor: request.spreadsheetId)
+        guard let cursor = storedCursor(for: request.spreadsheetId) else { return [] }
+
+        let read = cursor.readTabs(by: build)
+        let standing = read.filter { $0 != request.currentTab && request.tabTitles.contains($0) }
+        guard standing != read else { return read }
+
+        cursor.keepRead(standing, by: build)
+        try? context.save()
+        return standing
     }
 
-    private func cursor(spreadsheetId: String) -> HistoryFillCursor? {
+    /// Entries carry no spreadsheet, so another spreadsheet's sync may have overwritten this one's
+    /// under the same `source`. Only the last one synced keeps a cursor.
+    private func dropCursors(exceptFor spreadsheetId: String) {
+        let descriptor = FetchDescriptor<HistoryFillCursor>(
+            predicate: #Predicate { $0.spreadsheetId != spreadsheetId }
+        )
+        guard let others = try? context.fetch(descriptor), !others.isEmpty else { return }
+        for other in others { context.delete(other) }
+        try? context.save()
+    }
+
+    private func storedCursor(for spreadsheetId: String) -> HistoryFillCursor? {
         let descriptor = FetchDescriptor<HistoryFillCursor>(
             predicate: #Predicate { $0.spreadsheetId == spreadsheetId }
         )
         return try? context.fetch(descriptor).first
     }
 
-    private func advanceCursor(spreadsheetId: String, to tab: String) {
-        if let existing = cursor(spreadsheetId: spreadsheetId) {
-            existing.deepestIngestedTab = tab
-            existing.updatedAt = .now
-        } else {
-            context.insert(HistoryFillCursor(spreadsheetId: spreadsheetId, deepestIngestedTab: tab))
-        }
-        try? context.save()
+    /// A Block that turned historical with Set Logs still queued reads stale until they flush.
+    private func hasQueuedWrites(for tab: String) -> Bool {
+        let descriptor = FetchDescriptor<PendingWrite>(predicate: #Predicate { $0.statusRaw == "pending" })
+        guard let writes = try? context.fetch(descriptor) else { return true }
+        return writes.contains { $0.recordedSession.blockTab == tab }
     }
 
-    private func clearCursor(spreadsheetId: String) {
-        guard let cursor = cursor(spreadsheetId: spreadsheetId) else { return }
-        context.delete(cursor)
+    private func markRead(_ tab: String, spreadsheetId: String) {
+        if let cursor = storedCursor(for: spreadsheetId) {
+            cursor.markRead(tab, by: build)
+        } else {
+            context.insert(HistoryFillCursor(spreadsheetId: spreadsheetId, readTab: tab, by: build))
+        }
         try? context.save()
     }
 }

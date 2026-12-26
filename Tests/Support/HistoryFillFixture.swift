@@ -12,9 +12,17 @@ func makeHistoryFill(
     client: any SheetsClient,
     context: ModelContext,
     index: any LastPerformedIndexing,
-    backoff: SheetsBackoff = SheetsBackoff()
+    backoff: SheetsBackoff = SheetsBackoff(),
+    build: BuildIdentity = .current
 ) -> ExerciseHistoryFill {
-    ExerciseHistoryFill(client: client, context: context, index: index, backoff: backoff, scanPriority: .userInitiated)
+    ExerciseHistoryFill(
+        client: client,
+        context: context,
+        index: index,
+        backoff: backoff,
+        scanPriority: .userInitiated,
+        build: build
+    )
 }
 
 /// Serves one grid per tab, and can fail or throttle a named tab so a test can drive every
