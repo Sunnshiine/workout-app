@@ -4,12 +4,16 @@ struct RestPillView: View {
     let restTimer: RestTimer
     private let visualBaselineDate: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.themePalette) private var palette
     @State private var finalFivePulse = false
     @State private var restartPulse = false
     @State private var restartBeats = 0
     @State private var lastInterval: RestInterval?
+
+    private static let ringDiameter: CGFloat = 24
+    private static let ringLineWidth: CGFloat = 3
 
     init(restTimer: RestTimer, visualBaselineDate: Date? = nil) {
         self.restTimer = restTimer
@@ -57,17 +61,9 @@ struct RestPillView: View {
     }
 
     private func pillContainer(at date: Date) -> some View {
-        let interval = shownInterval
-        let remaining = interval?.remaining(at: date) ?? 0
-        let presentation = RestPillPresentation(
-            kind: interval?.kind ?? .standard,
-            remaining: remaining,
-            duration: interval?.duration ?? 0
-        )
-
-        return ZStack {
-            if interval != nil {
-                pill(remaining: remaining, presentation: presentation)
+        ZStack {
+            if let interval = shownInterval {
+                pill(interval, at: date)
                     .padding(.horizontal)
                     .scaleEffect(restartPulseScale)
                     .brightness(restartPulseBrightness)
@@ -77,11 +73,13 @@ struct RestPillView: View {
         }
     }
 
-    private func pill(remaining: TimeInterval, presentation: RestPillPresentation) -> some View {
+    private func pill(_ interval: RestInterval, at date: Date) -> some View {
+        let remaining = interval.remaining(at: date)
+        let presentation = RestPillPresentation(kind: interval.kind, remaining: remaining)
         let cue = RestPillUrgencyCue(remaining: remaining, reduceMotion: reduceMotion)
 
         return HStack(spacing: 8) {
-            ring(presentation: presentation, cue: cue)
+            ring(interval, cue: cue)
 
             Text(presentation.countdownText)
                 .themeFont(.statsValue)
@@ -97,22 +95,45 @@ struct RestPillView: View {
         .accessibilityIdentifier("rest-pill")
     }
 
-    private func ring(presentation: RestPillPresentation, cue: RestPillUrgencyCue) -> some View {
+    /// The ring steps on its own schedule, finer than the countdown's, so the ticks that drive the
+    /// haptics and the final-five pulse stay on whole seconds.
+    private func ring(_ interval: RestInterval, cue: RestPillUrgencyCue) -> some View {
         ZStack {
             Circle()
-                .strokeBorder(palette.futureStroke.opacity(0.55), lineWidth: 3)
-            Circle()
-                .inset(by: 1.5)
-                .trim(from: 0, to: CGFloat(presentation.progressFraction))
-                .stroke(
-                    arcColor(for: cue).opacity(countdownOpacity(for: cue)),
-                    style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                // Ticks land once a second, so a one-second linear segment drains the arc continuously.
-                .animation(reduceMotion ? nil : .linear(duration: 1), value: presentation.progressFraction)
+                .strokeBorder(palette.futureStroke.opacity(0.55), lineWidth: Self.ringLineWidth)
+            if let visualBaselineDate {
+                arc(interval, at: visualBaselineDate, cue: cue)
+            } else {
+                TimelineView(ringSchedule(for: interval)) { context in
+                    arc(interval, at: context.date, cue: cue)
+                }
+            }
         }
-        .frame(width: 24, height: 24)
+        .frame(width: Self.ringDiameter, height: Self.ringDiameter)
+    }
+
+    private func ringSchedule(for interval: RestInterval) -> RestRingSchedule {
+        RestRingSchedule(
+            interval: interval,
+            circumference: .pi * (Self.ringDiameter - Self.ringLineWidth),
+            displayScale: displayScale,
+            reduceMotion: reduceMotion
+        )
+    }
+
+    private func arc(_ interval: RestInterval, at date: Date, cue: RestPillUrgencyCue) -> some View {
+        let fraction = interval.progressFraction(at: date)
+
+        return Circle()
+            .inset(by: Self.ringLineWidth / 2)
+            .trim(from: 0, to: fraction)
+            .stroke(
+                arcColor(for: cue).opacity(countdownOpacity(for: cue)),
+                style: StrokeStyle(lineWidth: Self.ringLineWidth, lineCap: .round)
+            )
+            .rotationEffect(.degrees(-90))
+            // A step is too small to see, and animating it would draw every frame until the next one.
+            .animation(nil, value: fraction)
     }
 
     private var restartPulseScale: CGFloat {
