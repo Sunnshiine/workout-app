@@ -176,3 +176,66 @@ func letGoOfTheMic(
 
     #expect(coordinator.cardDictation(for: slot) == .listening(caption: "Listening"))
 }
+
+/// A press the athlete let go of, waiting on its recording's read until the test answers it or
+/// moves the clock to the Decision Deadline.
+@MainActor
+private struct PressAwaitingItsRead {
+    let set: ExerciseSet
+    let ledger: SessionVerbLedger
+    let dictation: SetDictation
+    let reader: HeldRecordingTranscriber
+    let clock: ManualListeningClock
+    let releasing: Task<SetDictation.Outcome?, Never>
+
+    init(in session: Session) async throws {
+        let reader = HeldRecordingTranscriber()
+        let clock = ManualListeningClock()
+        let dictation = SetDictation(
+            transcriber: CannedSetTranscriber(candidates: ["185 for 6 at 7"]),
+            reader: reader,
+            journal: DictationJournal(storage: .inMemory),
+            clock: clock
+        )
+        let (coordinator, ledger, _) = makeDictationCoordinator(session: session, dictation: dictation)
+        let set = try card(coordinator, in: session).set
+        coordinator.startDictation(for: set)
+        let releasing = Task { await coordinator.finishDictation(of: set) }
+        await reader.waitUntilCalled()
+        await clock.waitUntilSleeping(until: SetDictation.decisionDeadline, orRecord: "The press never waited for the read")
+        self.set = set
+        self.ledger = ledger
+        self.dictation = dictation
+        self.reader = reader
+        self.clock = clock
+        self.releasing = releasing
+    }
+}
+
+@MainActor
+@Test func aReadStillOutAtTheDecisionDeadlineWritesNothingToTheSet() async throws {
+    let press = try await PressAwaitingItsRead(in: makeCoordinatorSession())
+
+    press.clock.advance(by: SetDictation.decisionDeadline)
+    let late = SetDictation.Outcome.rejected(.recording(.late), heard: "")
+    await waitUntil({ press.dictation.state == .finished(firstBench, late) }, orRecord: "The press outlasted the Decision Deadline")
+    // Ends a press that ignored the deadline, so the test fails and does not hang.
+    press.reader.answer(hearing: "185 for 6 at 7")
+
+    #expect(await press.releasing.value == late)
+    #expect(press.set.isPending)
+    #expect(press.ledger.entries.isEmpty)
+}
+
+@MainActor
+@Test func aReadInJustBeforeTheDecisionDeadlineLogsTheSet() async throws {
+    let press = try await PressAwaitingItsRead(in: makeCoordinatorSession())
+
+    press.clock.advance(by: SetDictation.decisionDeadline - .milliseconds(1))
+    press.reader.answer(hearing: "185 for 6 at 7")
+
+    let logged = SetLog(weight: .pounds(185), reps: 6, rpe: .seven)
+    #expect(await press.releasing.value == .logged(logged, heard: "185 for 6 at 7"))
+    #expect(press.set.setLog == logged)
+    #expect(press.ledger.entries.filter { $0 == .logged }.count == 1)
+}
